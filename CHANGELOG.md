@@ -1,5 +1,12 @@
 # Version history
 
+## 0.2.15
+
+- Resume incomplete Telegram downloads using saved, checksum-verified chunks across retries and application restarts. Missing or damaged chunks are downloaded again. Older partial files without checkpoints restart from zero.
+- Retry unexpected Telegram connection-engine closures automatically, with bounded attempts and Stop support.
+- After connection retries are exhausted, a successful later scheduled scan permits one new retry batch for the saved queue. Stop can cancel a waiting retry.
+- Keep reused local bytes out of the displayed download speed.
+
 ## 0.2.14
 
 - Default new and Auto-fill collage cards to square output, including featured layouts.

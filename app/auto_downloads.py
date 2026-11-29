@@ -1,6 +1,8 @@
-"""Opt-in downloads driven by browser ticks, never an unattended scheduler."""
+"""Browser-driven automatic downloads and delayed connection-error recovery."""
 import fcntl
 import json
+import math
+from datetime import datetime
 from pathlib import Path
 
 
@@ -29,6 +31,8 @@ class AutoDownloads:
         with self.lock_path.open('a') as lock:
             fcntl.flock(lock,fcntl.LOCK_EX)
             state=self.read()
+            try:self.retry_telegram(state)
+            except Exception as error:state['telegram']['retry_message']='Automatic retry could not start: '+str(error)
             for provider in self.providers:
                 entry=state[provider]
                 if not entry['enabled']:continue
@@ -36,6 +40,32 @@ class AutoDownloads:
                 except Exception as error:entry['message']='Auto-download could not start: '+str(error)
             self.store.atomic_write(self.path,state)
             return state
+
+    def retry_telegram(self,state):
+        from app.run_manager import connection_retry_eligible
+        entry=state['telegram'];entry['retry_message']=''
+        run=self.store.runs.status()
+        if not connection_retry_eligible(run,self.store.history):return
+        if (self.store.root/'data/stop-request').exists():return
+        entry['retry_message']='Connection failure: will retry after the next successful scheduled scan. Stop cancels automatic recovery.'
+        available=self.availability.status()
+        if available.get('checking') or available.get('errors') or not available.get('scheduled'):return
+        checked=available.get('checked_at');started=available.get('check_started_at')
+        if not all(type(v) in (int,float) and math.isfinite(v) for v in (checked,started)):return
+        try:failed=datetime.fromisoformat(run['finished_at']).timestamp()
+        except (ValueError,TypeError):return
+        if started<=failed or checked<started or entry.get('last_retry_check')==checked:return
+        if not Path(self.store.config()['download_directory']).is_dir():
+            entry['retry_message']='Waiting for the download folder before retrying the saved queue.';return
+        # A successful scan can contain zero newly detected files. This retries
+        # the original batch and must not consume its new-file detections.
+        previous=entry.get('last_retry_check')
+        entry.update(last_retry_check=checked,retry_message='Retrying unfinished connection failures after a successful scheduled scan.')
+        self.store.atomic_write(self.path,state)
+        try:self.store.runs.resume({'run_id':run['id'],'scheduled_retry_for':run['finished_at']})
+        except FileExistsError:
+            entry['last_retry_check']=previous
+            entry['retry_message']='Waiting for the current task before retrying the saved queue.'
 
     def start_detected(self,provider,entry,state):
         config=self.store.config()

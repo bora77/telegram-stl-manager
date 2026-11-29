@@ -707,7 +707,7 @@ Configure the application:
    out of Incoming later.
    If a run stops or fails, **Resume download queue** reuses its saved artist
    checks and pending files. It skips completed identities and reuses verified
-   staging; incomplete file transfers restart. Only unchecked or interrupted
+   staging; incomplete Telegram files reuse verified chunks. Only unchecked or interrupted
    creator checks run again. Resume keeps the original artists, scopes and
    folders, requires the same source and destination, and uses current server
    settings. Resolve any persistent error before retrying. Use a new
@@ -932,6 +932,12 @@ archives and forwards that same set to the bot; unrelated JPGs are excluded.
 
 ## Network interruptions and recovery
 
+Telegram connection-engine closures also enter the bounded download retry flow.
+An explicit Stop cancels recovery. Incomplete Telegram transfers retain a chunk
+checkpoint across retries and restarts. Resume verifies the saved chunks and
+requests missing or damaged ranges. Older partial files without a checkpoint
+restart from zero. **Restart unfinished** explicitly requests a fresh transfer.
+
 Transient read/download failures retry up to four times with visible reconnect
 status and short, cancellable waits. Partial MMF/Gumroad downloads resume using
 validated byte ranges and server validators when available; refreshed requests
@@ -972,8 +978,13 @@ Enabling a toggle also permits starting already detected, unclaimed files.
 MMF must be enabled and connected. Gumroad remains manual.
 
 Turning a toggle off prevents new automatic runs without stopping an active
-download. Failed or stopped queues require manual Resume instead of automatic
-retries. Keep the download location accessible. MMF image extraction runs as
+download. A Telegram run that exhausts retries on connection failures gets one
+new bounded retry batch after a later successful scheduled scan, even if no new
+files are found and Auto-download is Off. This resumes its saved queue while a
+manager page is open. Manual scans, incomplete scans, file-integrity errors and
+user-stopped runs do not trigger recovery. Stop also cancels a waiting scheduled
+retry; Resume explicitly permits it again. MMF failed/stopped queues still require
+manual Resume. Keep the download location accessible. MMF image extraction runs as
 usual, but packaging, collages and publishing remain manual. Installation agents
 must leave Auto-download off unless the user requests it.
 

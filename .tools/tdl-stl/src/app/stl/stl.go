@@ -227,6 +227,7 @@ type countWriter struct {
 	events      *Events
 	speed       *speedMonitor
 	chunks      map[int64]int
+	checkpoint  *resumeCheckpoint
 }
 
 func (w *countWriter) WriteAt(data []byte, off int64) (int, error) {
@@ -257,6 +258,7 @@ func (w *countWriter) WriteAt(data []byte, off int64) (int, error) {
 		if w.chunks != nil {
 			w.chunks[off] = n
 		}
+		err = w.recordChunk(off, data)
 	}
 	if err == nil {
 		err = w.speed.observe(time.Now(), w.done)
@@ -526,7 +528,7 @@ func Download(ctx context.Context, c *telegram.Client, kv storage.Storage, r *st
 	if o.ProbeOnly {
 		return e.Emit("probe_complete", nil)
 	}
-	f, err := os.OpenFile(o.Output, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
+	f, err := openPartial(o.Output)
 	if err != nil {
 		return err
 	}

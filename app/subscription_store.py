@@ -233,7 +233,7 @@ class SubscriptionStore:
         organizer_active=Organizer(self).status()['state'] in ACTIVE
         count=len(self.read()['subscriptions'])
         queue=self.history.queue(run.get('id'),progress_ids=run.get('restart_progress_ids'))
-        from app.run_manager import corrupt_download
+        from app.run_manager import corrupt_download, connection_retry_eligible
         for file in queue['files']:file['corrupt_archive']=corrupt_download(file)
         transferring=[f for f in queue['files'] if f['state']=='downloading' and f.get('download_finished_at') is None] if active and run['state']=='downloading' else []
         measured=[f['download_speed_bps'] for f in transferring if type(f.get('download_speed_bps')) in (int,float) and math.isfinite(f['download_speed_bps']) and f['download_speed_bps']>=0]
@@ -253,7 +253,8 @@ class SubscriptionStore:
         storage=local_status(CLI_STATE)
         storage['destination']=destination_status(run.get('download_directory') or self.config()['download_directory'])
         storage['error']=next((m for m in [run.get('message',''),*run.get('warnings',[])] if is_space_error(m)),None) if run['state'] in ('failed','stopped','interrupted','needs_review') else None
-        return {**queue,'storage':storage,'bandwidth':bandwidth,'scheduler':scheduler,'worker_state':run['state'],
+        retry_waiting=not active and connection_retry_eligible(run,self.history) and not (self.root/'data/stop-request').exists()
+        return {**queue,'can_cancel_retry':retry_waiting,'storage':storage,'bandwidth':bandwidth,'scheduler':scheduler,'worker_state':run['state'],
                 'trigger_mode':'manual','can_start':not active and count>0,'active':active,'organizer_active':organizer_active,
                 'can_resume':not active and (run['state'] in ('failed','stopped','interrupted') or run['state']=='needs_review' and run.get('unfinished_files',0)>0) and bool(run.get('id') and run.get('subscriptions')),
                 'run':run,'subscriptions_saved':count}

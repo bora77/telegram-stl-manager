@@ -4,11 +4,12 @@ from datetime import datetime,timezone,timedelta
 import time
 
 class TransferMeter:
-    def __init__(self,clock=time.monotonic,started_at=None):
+    def __init__(self,clock=time.monotonic,started_at=None,initial_bytes=0):
         self.clock=clock;self.start=clock()
         self.started_at=started_at or datetime.now(timezone.utc)
-        self.samples=deque([(self.start,0)])
-        self.previous=0;self.last_growth=self.start
+        self.initial_bytes=initial_bytes
+        self.samples=deque([(self.start,initial_bytes)])
+        self.previous=initial_bytes;self.last_growth=self.start
     def sample(self,done,finished=False):
         now=self.clock()
         if done<self.previous:raise ValueError('Byte count cannot move backwards within one transfer attempt.')
@@ -21,4 +22,4 @@ class TransferMeter:
         return {'download_started_at':self.started_at.isoformat(),
                 'download_finished_at':(self.started_at+timedelta(seconds=elapsed)).isoformat() if finished else None,
                 'download_seconds':elapsed,'download_speed_bps':None if finished else current,
-                'download_average_bps':done/elapsed if elapsed>0 else None}
+                'download_average_bps':(done-self.initial_bytes)/elapsed if elapsed>0 else None}

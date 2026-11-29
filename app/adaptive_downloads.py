@@ -287,7 +287,13 @@ class AdaptiveDownloads:
                             job.samples = deque([(now, 0)])
                             job.phase, job.done = 'downloading', 0
                             meter = TransferMeter(clock=self.clock)
-                        elif kind == 'download_resumed': job.phase = 'downloading'
+                        elif kind == 'download_resumed':
+                            if job.network_started is None:
+                                job.network_started=now
+                                job.samples=deque([(now,event.get('bytes',0))])
+                                meter=TransferMeter(clock=self.clock,initial_bytes=event.get('bytes',0))
+                            job.phase = 'downloading'
+                        elif kind == 'resume_check':job.phase='verifying'
                         elif kind == 'download_finished': job.phase = 'verifying'
                         elif kind == 'network_reconnecting':job.phase='reconnecting'
                         elif kind == 'server_selected':
@@ -300,6 +306,8 @@ class AdaptiveDownloads:
                             'server_retry': 'Retrying the connection',
                             'download_finished': 'Verifying the completed file',
                             'download_start': '', 'download_resumed': '',
+                            'resume_check':'Verifying saved chunks before resuming',
+                            'resume_unavailable':event.get('reason','Starting the incomplete file again'),
                             'network_reconnecting':f"Reconnecting · retry {event.get('attempt')}/{event.get('attempts')} in {event.get('retry_in')}s",
                         }.get(kind, job.detail)
 

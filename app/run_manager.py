@@ -1,4 +1,4 @@
-"""A single, explicitly requested batch. No polling scheduler or automatic restart."""
+"""Saved download batches and guarded resume, including browser-scheduled recovery."""
 import fcntl
 import sys
 import json
@@ -16,6 +16,17 @@ def corrupt_download(row):
     return (row.get('state') in ('paused','failed','needs_review') and not row.get('ignored_at')
             and bool(re.search(r'ERROR:\s*Data Error|CRC (?:Failed|Error)|failed checksum verification|invalid stored block lengths',
                                row.get('error') or '',re.I)))
+
+
+def connection_retry_eligible(run, history):
+    """Only retries of existing work whose unresolved errors are connection failures."""
+    if run.get('state') != 'failed' or not run.get('id') or not run.get('finished_at'):
+        return False
+    from app.telegram_cli import CLIError, retryable_download_error
+    with history.connect() as db:
+        rows=db.execute("SELECT state,error FROM downloads WHERE batch_id=? AND state!='downloaded' AND ignored_at IS NULL",(run['id'],)).fetchall()
+    errors=[r['error'] for r in rows if r['error']]
+    return bool(errors) and all(retryable_download_error(CLIError(error)) for error in errors)
 
 
 def normalize_run_warnings(data):
@@ -97,6 +108,11 @@ class RunManager:
         with self.lock,(self.root/'data/operation.lock').open('a') as operation:
             fcntl.flock(operation,fcntl.LOCK_EX)
             run=self.status()
+            if 'scheduled_retry_for' in payload:
+                if (payload['scheduled_retry_for'] != run.get('finished_at') or
+                    (self.root/'data/stop-request').exists() or
+                    not connection_retry_eligible(run,self.store.history)):
+                    raise FileExistsError('The failed run changed or automatic recovery was cancelled.')
             if not (run['state'] in ('failed','stopped','interrupted') or run['state']=='needs_review' and run.get('unfinished_files',0)):
                 raise FileExistsError('There are no unfinished downloads to resume.')
             if not run.get('id') or payload.get('run_id')!=run['id']:raise FileExistsError('The download run changed. Refresh the queue before resuming.')
@@ -212,5 +228,7 @@ class RunManager:
             self.store.atomic_write(self.path,run)
             return run
     def stop(self):
-        (self.root/'data/stop-request').touch(mode=0o600)
-        return {'message':'Stop requested. Completed staged files are retained; incomplete transfers restart on retry.'}
+        with self.lock,(self.root/'data/operation.lock').open('a') as operation:
+            fcntl.flock(operation,fcntl.LOCK_EX)
+            (self.root/'data/stop-request').touch(mode=0o600)
+        return {'message':'Stop requested. Scheduled connection recovery cancelled; completed files are retained.'}

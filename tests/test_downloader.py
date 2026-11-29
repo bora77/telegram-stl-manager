@@ -259,6 +259,27 @@ class ResumeTests(unittest.TestCase):
         return {'filename':sub['creator']+' 2026-09.zip','source_message_id':mid,'topic_url':sub['topic_url'],
                 'message_url':sub['topic_url']+'/'+str(mid),'bytes_total':123,'dc_id':4,'document_id':mid+1000}
 
+    def test_scheduled_resume_rechecks_stop_and_failure_identity_under_run_lock(self):
+        with tempfile.TemporaryDirectory() as temp,patch('app.run_manager.subprocess.Popen') as launch:
+            root=Path(temp);store,state,run=self.fixture(root)
+            run.update(state='failed',finished_at='2026-09-12T13:00:00+00:00')
+            store.atomic_write(store.runs.path,run)
+            sub=run['subscriptions'][0]
+            row=store.history.register(source_message_id=201,creator=sub['creator'],topic_url=sub['topic_url'],filename='test.zip',bytes_total=123,batch_id=run['id'])
+            with store.history.connect() as db:db.execute("UPDATE downloads SET state='paused',error='Telegram service disconnected' WHERE id=?",(row['id'],))
+            payload={'run_id':run['id'],'scheduled_retry_for':run['finished_at']}
+            store.runs.stop()
+            with self.assertRaises(FileExistsError):store.runs.resume(payload)
+            launch.assert_not_called()
+            (root/'data/stop-request').unlink()
+            with self.assertRaises(FileExistsError):store.runs.resume({**payload,'scheduled_retry_for':'old'})
+            launch.assert_not_called()
+            result=store.runs.resume(payload)
+            self.assertEqual(result['id'],run['id']);self.assertEqual(result['subscriptions'],run['subscriptions'])
+            self.assertTrue(result['resume_requested']);launch.assert_called_once()
+            with self.assertRaises(FileExistsError):store.runs.resume(payload)
+            launch.assert_called_once()
+
     def test_resume_keeps_batch_and_saved_selection_with_current_server_settings(self):
         with tempfile.TemporaryDirectory() as temp,patch('app.run_manager.subprocess.Popen') as launch:
             root=Path(temp);store,state,run=self.fixture(root)

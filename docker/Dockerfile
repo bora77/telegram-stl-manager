@@ -26,7 +26,7 @@ WORKDIR /opt/app
 # Set modes at copy time, avoiding a slow overlay copy-up of the source tree.
 COPY --chmod=0755 app/ ./
 COPY --from=cli /tdl .tools/tdl-stl/tdl
-RUN python -c 'import hashlib,json,pathlib; p=pathlib.Path(".tools/tdl-stl"); (p/"build.json").write_text(json.dumps({"service_protocol":1,"binary_sha256":hashlib.sha256((p/"tdl").read_bytes()).hexdigest()}))' \
+RUN python -c 'import hashlib,json,pathlib; p=pathlib.Path(".tools/tdl-stl"); (p/"build.json").write_text(json.dumps({"service_protocol":1,"resume_protocol":1,"binary_sha256":hashlib.sha256((p/"tdl").read_bytes()).hexdigest()}))' \
     && ln -s /state/data data && ln -s /downloads downloads
 COPY entrypoint.sh /usr/local/bin/stl-entrypoint
 RUN chmod +x /usr/local/bin/stl-entrypoint

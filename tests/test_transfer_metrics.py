@@ -7,6 +7,12 @@ from app.download_history import DownloadHistory
 from app.transfer_metrics import TransferMeter
 
 class MetricsTests(unittest.TestCase):
+    def test_resume_speed_excludes_bytes_reused_from_disk(self):
+        now=[0.0];meter=TransferMeter(clock=lambda:now[0],initial_bytes=800)
+        meter.sample(800);now[0]=2;result=meter.sample(1000)
+        self.assertEqual(result['download_speed_bps'],100)
+        self.assertEqual(result['download_average_bps'],100)
+
     def test_speed_and_duration_exclude_completion_check_and_nas_move(self):
         now=[0.0]
         meter=TransferMeter(clock=lambda:now[0],started_at=datetime(2026,9,12,tzinfo=timezone.utc))

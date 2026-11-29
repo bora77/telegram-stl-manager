@@ -52,6 +52,7 @@ class Availability:
             claimed=checked is not None and run.get('availability_checked_at')==checked
             if claimed:available=[]
             return {'progress':dict(self.progress) if self.running else {},'claimed':claimed,'checking':self.running,'interval_seconds':interval,'checked_at':checked,
+                    'scheduled':bool(same and saved.get('scheduled')),'check_started_at':saved.get('check_started_at') if same else None,
                     'next_check_at':next_check_at(checked,interval),'files':len(available),
                     'releases':len({(i['topic_url'],i['month']) for i in available}),
                     'creators':len({i['topic_url'] for i in available}), 'subscribed':len(subs),
@@ -102,12 +103,12 @@ class Availability:
             queue=self.store.queue()
             if queue['active'] or queue['organizer_active']:return {**status,'deferred':True}
             self.running=True;self.progress={"done":0,"total":status["subscribed"],"creator":""}
-            threading.Thread(target=self.check,daemon=True,name='availability-check').start()
+            threading.Thread(target=self.check,kwargs={'scheduled':not force},daemon=True,name='availability-check').start()
             return self.status()
 
-    def check(self):
+    def check(self,scheduled=False):
         from app.folder_organizer import Organizer
-        items=[];errors=[];client=None;subs=[];previous=self.read()
+        items=[];errors=[];client=None;subs=[];previous=self.read();started=time.time()
         try:
             Organizer(self.store).dismiss_finished()
             subs=self.store.read()['subscriptions']
@@ -129,6 +130,6 @@ class Availability:
             try:
                 if client:client.close()
                 now=time.time()
-                self.store.atomic_write(self.path,{'subscriptions':subs,'items':items,'errors':errors,'checked_at':now,'next_check_at':next_check_at(now,self.store.config()['availability_interval_hours']*3600)})
+                self.store.atomic_write(self.path,{'subscriptions':subs,'items':items,'errors':errors,'checked_at':now,'check_started_at':started,'scheduled':scheduled,'next_check_at':next_check_at(now,self.store.config()['availability_interval_hours']*3600)})
             finally:
                 with self.lock:self.running=False

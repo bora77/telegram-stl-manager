@@ -59,6 +59,17 @@ launcher; restarting the computer does not automatically start this package.
 
 ## Updates and recovery
 
+Telegram connection-engine closures use bounded automatic download retries.
+Stop cancels recovery. A new attempt verifies and reuses saved Telegram chunks,
+requesting missing or damaged ranges. Older partial files without a checkpoint
+restart from zero. **Restart unfinished** explicitly resets the partial transfer.
+
+After connection retries are exhausted, a later successful scheduled Telegram
+scan permits one new bounded retry batch for that saved queue. This runs while a
+manager page is open, including when Auto-download for new files is Off. Stop
+also cancels a waiting scheduled retry. Manual or incomplete scans, intentional
+stops and permanent file errors do not trigger this recovery.
+
 Download queues warn when local staging storage or the final destination is
 nearly full. Both are checked before downloading an archive set/release, with
 extra room for verified copying when they share a drive. If space is insufficient,

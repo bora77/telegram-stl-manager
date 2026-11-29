@@ -1,12 +1,60 @@
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock,patch
 from app.auto_downloads import AutoDownloads
 from app.subscription_store import SubscriptionStore
 
 
 class AutoDownloadTests(unittest.TestCase):
+    def failed_connection(self):
+        from tests.test_support import configure_source
+        configure_source(self.root)
+        run={'id':'failed-network','state':'failed','finished_at':'2026-11-29T10:00:00+00:00'}
+        self.store.runs.status.return_value=run
+        row=self.store.history.register(source_message_id=201,creator='Example',topic_url='https://t.me/c/123456789/200',filename='test.zip',bytes_total=100,batch_id=run['id'])
+        with self.store.history.connect() as db:
+            db.execute("UPDATE downloads SET state='paused',error=? WHERE id=?",('Telegram: engine forcibly closed: context canceled',row['id']))
+        from datetime import datetime
+        failed=datetime.fromisoformat(run['finished_at']).timestamp()
+        self.available.status.return_value={'checked_at':failed+120,'check_started_at':failed+60,'scheduled':True,'checking':False,'errors':[],'files':0}
+        return run,row
+
+    def test_successful_scheduled_scan_retries_saved_run_once_even_without_new_files(self):
+        run,row=self.failed_connection()
+        self.auto.tick();AutoDownloads(self.store,self.available,self.mmf).tick()
+        self.store.runs.resume.assert_called_once_with({'run_id':run['id'],'scheduled_retry_for':run['finished_at']})
+        self.store.runs.start.assert_not_called()
+        self.assertFalse(self.auto.read()['telegram']['enabled'])
+        self.available.status.return_value['checked_at']+=14400
+        self.available.status.return_value['check_started_at']+=14400
+        self.auto.tick();self.assertEqual(self.store.runs.resume.call_count,2)
+
+    def test_old_manual_failed_or_incomplete_checks_do_not_retry(self):
+        run,row=self.failed_connection();valid=dict(self.available.status.return_value)
+        for changes in ({'scheduled':False},{'errors':['scan failed']},{'checking':True},{'checked_at':None},{'check_started_at':0}):
+            self.available.status.return_value={**valid,**changes};self.auto.tick()
+        self.store.runs.resume.assert_not_called()
+
+    def test_stop_and_permanent_file_errors_prevent_scheduled_resume(self):
+        run,row=self.failed_connection();stop=self.root/'data/stop-request';stop.touch()
+        self.auto.tick();self.store.runs.resume.assert_not_called();stop.unlink()
+        for state in ('stopped','interrupted','needs_review'):
+            self.store.runs.status.return_value={**run,'state':state};self.auto.tick()
+        self.store.runs.resume.assert_not_called();self.store.runs.status.return_value=run
+        for error in ('LOCATION_INVALID','Not enough local space','context canceled','CRC Failed'):
+            with self.store.history.connect() as db:db.execute('UPDATE downloads SET error=? WHERE id=?',(error,row['id']))
+            self.auto.tick()
+        self.store.runs.resume.assert_not_called()
+
+    def test_concurrent_scheduled_recovery_claim_and_busy_race(self):
+        from concurrent.futures import ThreadPoolExecutor
+        self.failed_connection();self.store.runs.resume.side_effect=FileExistsError('worker busy')
+        self.auto.tick();self.assertIsNone(self.auto.read()['telegram'].get('last_retry_check'))
+        self.store.runs.resume.side_effect=None;self.store.runs.resume.reset_mock()
+        with ThreadPoolExecutor(4) as pool:list(pool.map(lambda _:AutoDownloads(self.store,self.available,self.mmf).tick(),range(4)))
+        self.store.runs.resume.assert_called_once()
+
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup)
         self.root=Path(self.temp.name);self.store=SubscriptionStore(self.root)

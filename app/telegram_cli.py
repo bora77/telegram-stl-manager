@@ -23,6 +23,19 @@ class CLIError(RuntimeError):
     pass
 
 
+def retryable_download_error(error):
+    from app.network_recovery import retryable
+    if retryable(error):
+        return True
+    if not isinstance(error, CLIError):
+        return False
+    pattern = (r'engine forcibly closed:\s*context (?:canceled|deadline exceeded)|'
+               r'service (?:disconnected|is unavailable)|connection (?:reset|refused|aborted)|'
+               r'network (?:is )?(?:unreachable|down)|no route to host|temporary failure in name resolution|'
+               r'i/o timeout|dial tcp|unexpected EOF|\bEOF\b|made no progress')
+    return bool(re.search(pattern, str(error), re.I))
+
+
 def transfer_error(message):
     message = str(message)
     if re.search(r'\bLOCATION_INVALID\b', message):
@@ -219,6 +232,7 @@ class TelegramCLI:
         self.config = config or {}
         self.release_servers = {}
         self.use_service=(binary is None and read_json(self.root/'.tools/tdl-stl/build.json',{}).get('service_protocol')==1) if service is None else service
+        self.resume_capable=binary is None and read_json(self.root/'.tools/tdl-stl/build.json',{}).get('resume_protocol')==1
         self.state.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.child = None
         self.lock = (self.state / 'application.lock').open('a')
@@ -392,12 +406,10 @@ class TelegramCLI:
             # Diagnostics must never remove a verified or partial real transfer.
             with tempfile.TemporaryDirectory(prefix='server-probe-', dir=self.state) as temporary:
                 return self._download(item, progress, stopped, status, probe_only, retest, quick_test, Path(temporary))
-        from app.network_recovery import retry_network,retryable,RecoveryStopped
-        def transient(error):
-            return retryable(error) or (isinstance(error,CLIError) and bool(re.search(r'service (?:disconnected|is unavailable)|connection (?:reset|refused|aborted)|network (?:is )?(?:unreachable|down)|no route to host|temporary failure in name resolution|i/o timeout|dial tcp|unexpected EOF|\bEOF\b|made no progress',str(error),re.I)))
+        from app.network_recovery import retry_network,RecoveryStopped
         try:
             return retry_network(lambda:self._download(item,progress,stopped,status,probe_only,retest,quick_test),stopped,
-                                 lambda attempt,total,seconds:status({'event':'network_reconnecting','attempt':attempt,'attempts':total,'retry_in':seconds}),transient)
+                                 lambda attempt,total,seconds:status({'event':'network_reconnecting','attempt':attempt,'attempts':total,'retry_in':seconds}),retryable_download_error)
         except RecoveryStopped as error:raise CLIError(str(error)) from None
 
     def _download(self, item, progress, stopped, status, probe_only, retest, quick_test, directory=None):
@@ -412,7 +424,8 @@ class TelegramCLI:
             raise CLIError('Invalid local transfer directory.')
         marker = directory / 'item.json'; output = directory / 'payload.part'; events = directory / 'events.jsonl'
         proof = directory / 'complete.json'
-        if any(p.is_symlink() for p in (marker,output,events,proof)):
+        checkpoint=directory/'payload.part.resume.json'
+        if any(p.is_symlink() for p in (marker,output,events,proof,checkpoint)):
             raise CLIError('Invalid local transfer output.')
         if marker.exists() and read_json(marker, None) != item:
             raise CLIError('Local transfer metadata changed; its staged data needs review.')
@@ -434,7 +447,7 @@ class TelegramCLI:
         for path in (output, events, proof):
             if path.is_symlink():
                 raise CLIError('Invalid local transfer output.')
-            path.unlink(missing_ok=True)
+            if path!=output or not getattr(self,'resume_capable',False):path.unlink(missing_ok=True)
         network, ipv6 = network_identity()
         server = self.config.get('download_servers', {}).get(str(item['dc_id']), 'auto')
         from app.release_rules import release_month
@@ -482,6 +495,8 @@ class TelegramCLI:
                             raise CLIError('Invalid CLI resume progress; transfer stopped.')
                         previous = done; active = True; last_change = time.monotonic()
                         status(event); progress(done, size)
+                    elif kind == 'resume_check':
+                        last_change=time.monotonic();status(event)
                     elif kind == 'progress':
                         done = event.get('bytes')
                         if type(done) is not int or done < previous or done > size or event.get('total') != size:
@@ -526,7 +541,7 @@ class TelegramCLI:
         directory = self.state / 'transfers' / str(item['source_message_id'])
         if not directory.is_dir() or directory.is_symlink(): return
         if (directory / 'payload.part').exists(): return
-        if any(p.name not in ('item.json', 'complete.json', 'events.jsonl', 'command.log') or p.is_symlink() for p in directory.iterdir()):
+        if any(p.name not in ('item.json', 'complete.json', 'events.jsonl', 'command.log','payload.part.resume.json') or p.is_symlink() for p in directory.iterdir()):
             return
         for p in directory.iterdir(): p.unlink()
         directory.rmdir()

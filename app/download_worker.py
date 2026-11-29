@@ -83,6 +83,7 @@ class Worker:
                     elif kind=='network_reconnecting':
                         self.update('downloading',f"Connection interrupted · retry {event['attempt']}/{event['attempts']} in {event['retry_in']}s · "+filename)
                     elif kind=='download_start':meter=None
+                    elif kind=='download_resumed' and meter is None:meter=TransferMeter(initial_bytes=event.get('bytes',0))
                     if kind in ('speed_retest_pending','speed_retest_queued'):
                         self.update('downloading',f"Speed below {event['threshold_bps']/1e6:g} MB/s for at least two minutes; server check queued for the next file. Downloading "+filename)
                     elif kind=='server_slow_retest':

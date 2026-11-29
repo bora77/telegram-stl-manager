@@ -13,6 +13,16 @@ SUB={'creator':'Example','topic_url':TOPIC,'download_scope':'from_month','start_
 def item(mid,name):return {'source_message_id':mid,'filename':name,'bytes_total':100,'topic_url':TOPIC}
 
 class AvailabilityTests(unittest.TestCase):
+    def test_success_records_scheduled_origin_and_start_time(self):
+        with tempfile.TemporaryDirectory() as temp:
+            store,checker=self.setup(Path(temp));client=Mock();client.list_files.return_value=[]
+            with patch('app.availability.TelegramCLI',return_value=client),patch('app.availability.time.time',return_value=1000):
+                checker.check(scheduled=True)
+            status=checker.status();self.assertTrue(status['scheduled']);self.assertEqual(status['check_started_at'],1000)
+            with patch('app.availability.TelegramCLI',return_value=client),patch('app.availability.time.time',return_value=1100):
+                checker.check()
+            self.assertFalse(checker.status()['scheduled'])
+
     def setup(self,root):
         store=SubscriptionStore(configure_source(root))
         store.atomic_write(store.path,{'revision':1,'subscriptions':[SUB],'saved_at':SUB['subscribed_at']})

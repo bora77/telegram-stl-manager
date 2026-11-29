@@ -112,7 +112,7 @@ async function refreshQueue(){
     const checking=['starting','scanning'].includes(queue.worker_state),emptyFinished=['completed','needs_review'].includes(queue.worker_state)&&queue.total_files===0;
     const stopped=['failed','interrupted','stopped'].includes(queue.worker_state);
     document.getElementById('download-detected').disabled=!queue.can_start||saving||runRequestPending||!availability.files;
-    document.getElementById('download-all').disabled=queue.active||!queue.subscriptions_saved||availability.checking||saving||runRequestPending;document.getElementById('stop-downloads').disabled=!queue.active;
+    document.getElementById('download-all').disabled=queue.active||!queue.subscriptions_saved||availability.checking||saving||runRequestPending;document.getElementById('stop-downloads').disabled=!queue.active&&!queue.can_cancel_retry;document.getElementById('stop-downloads').title=queue.can_cancel_retry?'Cancel scheduled connection retries':'Stop this download run';
     resumableRunId=queue.can_resume?queue.run.id:null;
     const resume=document.getElementById('resume-downloads');resume.hidden=false;resume.disabled=!queue.can_resume||availability.checking||saving||runRequestPending;
     resume.textContent='Resume';

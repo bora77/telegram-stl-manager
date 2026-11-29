@@ -90,6 +90,41 @@ class NetworkRecoveryTests(unittest.TestCase):
         with self.assertRaises(CLIError):client.download({},lambda *a:None,lambda:False)
         client._download.assert_called_once()
 
+    def test_telegram_engine_closure_retries_with_a_bound_and_respects_stop(self):
+        from app.network_recovery import DELAYS
+        error=CLIError('Telegram: get file: get next chunk: file range offset=744488960 limit=1048576: recover: retry middleware skip: invoke pool: rpcDoRequest: retryUntilAck: engine forcibly closed: context canceled')
+        client=object.__new__(TelegramCLI)
+        events=[]
+        client._download=Mock(side_effect=[error,Path('/tmp/completed')])
+        with patch('app.network_recovery.wait_retry',side_effect=lambda delay,stopped,notify,attempt:notify(attempt,len(DELAYS),0)):
+            self.assertEqual(client.download({},lambda *a:None,lambda:False,events.append),Path('/tmp/completed'))
+        self.assertEqual(client._download.call_count,2)
+        self.assertEqual(events[0]['event'],'network_reconnecting')
+
+        client._download=Mock(side_effect=error)
+        with patch('app.network_recovery.wait_retry') as wait:
+            with self.assertRaisesRegex(CLIError,'engine forcibly closed'):
+                client.download({},lambda *a:None,lambda:False)
+            self.assertEqual(client._download.call_count,len(DELAYS)+1)
+            self.assertEqual(wait.call_count,len(DELAYS))
+
+        stopped=[False]
+        def interrupted():
+            stopped[0]=True
+            raise error
+        client._download=Mock(side_effect=lambda *a:interrupted())
+        with patch('app.network_recovery.wait_retry') as wait:
+            with self.assertRaisesRegex(CLIError,'Stopped'):
+                client.download({},lambda *a:None,lambda:stopped[0])
+            wait.assert_not_called()
+        client._download.assert_called_once()
+
+        client._download=Mock(side_effect=CLIError('context canceled'))
+        with patch('app.network_recovery.wait_retry') as wait:
+            with self.assertRaisesRegex(CLIError,'context canceled'):
+                client.download({},lambda *a:None,lambda:False)
+            wait.assert_not_called()
+
     def test_uncertain_telegram_write_is_not_replayed(self):
         from app.telegram_service import TelegramService,ServiceError
         with tempfile.TemporaryDirectory() as d:

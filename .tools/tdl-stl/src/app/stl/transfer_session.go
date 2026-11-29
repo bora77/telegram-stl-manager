@@ -88,11 +88,23 @@ func transferAttempt(ctx context.Context, api downloader.Client, file *tmedia.Me
 	return err
 }
 
-func transferWithSwitches(ctx context.Context, file *tmedia.Media, o Options, e *Events, f *os.File, key string, hooks transferHooks) error {
+func transferWithSwitches(ctx context.Context, file *tmedia.Media, o Options, e *Events, f *os.File, key string, hooks transferHooks) (result error) {
 	w := &countWriter{file: f, total: file.Size, events: e, chunks: map[int64]int{}}
+	if o.Output != "" {
+		var err error
+		w, err = openResume(ctx, f, o, e)
+		if err != nil {
+			return err
+		}
+		defer func() {
+			if err := w.flushCheckpoint(); result == nil {
+				result = err
+			}
+		}()
+	}
 	downloadTraffic.start(time.Now())
 	defer downloadTraffic.finish()
-	started, retries := false, 0
+	started, retries := w.done > 0, 0
 	for {
 		if err := ctx.Err(); err != nil {
 			return err

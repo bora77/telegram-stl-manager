@@ -293,6 +293,48 @@ class IncrementalScanTests(unittest.TestCase):
 
 
 class CLIProcessTests(unittest.TestCase):
+    def test_new_cli_retains_partial_and_checkpoint_between_attempts(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp);client=self.make_client(root,'');client.resume_capable=True
+            item=parse_export(exported(),TOPIC)[0];attempts=[];progress=[]
+            def run(args,work,stopped,tick,**kwargs):
+                output=Path(args[args.index('--output')+1]);events=Path(args[args.index('--events')+1]);ledger=work/'payload.part.resume.json'
+                attempts.append(1)
+                if len(attempts)==1:
+                    output.write_bytes(b'0123');ledger.write_text('checkpoint fixture')
+                    events.write_text(json.dumps({'event':'error','message':'engine forcibly closed: context canceled'})+'\n');tick()
+                else:
+                    self.assertEqual(output.read_bytes(),b'0123');self.assertEqual(ledger.read_text(),'checkpoint fixture')
+                    events.write_text(json.dumps({'event':'download_resumed','bytes':4,'total':10})+'\n');tick()
+                    output.write_bytes(b'0123456789')
+                    with events.open('a') as f:f.write(json.dumps({'event':'complete','bytes':10,'message_id':item['source_message_id'],'filename':item['filename'],'sha256':hashlib.sha256(output.read_bytes()).hexdigest()})+'\n')
+                    tick()
+            with patch.object(client,'_run',side_effect=run),patch('app.network_recovery.wait_retry'):
+                path=client.download(item,lambda done,*a:progress.append(done),lambda:False)
+            self.assertEqual(len(attempts),2);self.assertEqual(progress[0],4)
+            path.unlink();client.cleanup_transfer(item);self.assertFalse(path.parent.exists())
+
+    def test_engine_closed_event_retries_same_file_then_records_only_verified_completion(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary);client=self.make_client(root,'')
+            item=parse_export(exported(),TOPIC)[0];calls=[];statuses=[]
+            def run(args,work,stopped,tick,**kwargs):
+                output=Path(args[args.index('--output')+1]);events=Path(args[args.index('--events')+1])
+                calls.append(args[args.index('--message')+1])
+                self.assertFalse((work/'complete.json').exists())
+                output.write_bytes(b'partial' if len(calls)==1 else b'0123456789')
+                if len(calls)==1:
+                    event={'event':'error','message':'get next chunk: engine forcibly closed: context canceled'}
+                else:
+                    event={'event':'complete','bytes':10,'message_id':item['source_message_id'],'filename':item['filename'],'sha256':hashlib.sha256(output.read_bytes()).hexdigest()}
+                events.write_text(json.dumps(event)+'\n');tick()
+            with patch.object(client,'_run',side_effect=run),patch('app.network_recovery.wait_retry',side_effect=lambda delay,stopped,notify,attempt:notify(attempt,4,0)):
+                output=client.download(item,lambda *a:None,lambda:False,statuses.append)
+            self.assertEqual(calls,[item['source_message_id']]*2)
+            self.assertEqual(output.read_bytes(),b'0123456789')
+            self.assertTrue((output.parent/'complete.json').is_file())
+            self.assertEqual(statuses[0]['event'],'network_reconnecting')
+
     def test_threshold_is_forwarded_only_for_automatic_real_transfers(self):
         for threshold,manual,probe in [(20,False,False),(0,False,False),(20,True,False),(20,False,True)]:
             with self.subTest(threshold=threshold,manual=manual,probe=probe),tempfile.TemporaryDirectory() as temporary:

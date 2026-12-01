@@ -225,6 +225,9 @@ $('queue').append(details)
 function render(reset=false){$('connection').hidden=data.connected;$('sub-count').textContent=`${data.settings.subscriptions.length} subscribed · ${data.creators.length} artists`;
  $('folders').replaceChildren(...data.folders.map(f=>new Option(f,f)));if(reset||!draft.length&&!dirty){draft=structuredClone(data.settings.subscriptions);artists()}
  for(const id of ['check','download','resume'])$(id).disabled=data.active||!data.connected||dirty;
+ $('check-older').hidden=!data.check_window;$('check-older').disabled=data.active||!data.connected||dirty;
+ $('check-window').hidden=!data.check_window;
+ if(data.check_window)$('check-window').textContent=`Routine scans cover ${data.check_window.from_month} onwards and ongoing or undated collections. Check older releases manually for earlier additions.`;
  $('resume').disabled ||= !data.resumable;
  $('download').disabled ||= !data.counts.available||!data.checked_at;$('stop').disabled=!data.active;$('save').disabled=!dirty||data.active;changed();
  const checking=data.active&&data.job.action==='check';
@@ -238,9 +241,6 @@ function render(reset=false){$('connection').hidden=data.connected;$('sub-count'
  window.renderDownloadAvailability($('availability'),{
   files:pending.length,releases:new Set(pending.map(i=>i.release_key)).size,creators:new Set(pending.map(i=>i.creator_id)).size,
   checked_at:data.checked_at,next_check_at:data.next_check_at,interval_seconds:data.interval_hours*3600,
- $('check-older').hidden=!data.check_window;$('check-older').disabled=data.active||!data.connected||dirty;
- $('check-window').hidden=!data.check_window;
- if(data.check_window)$('check-window').textContent=`Routine scans cover ${data.check_window.from_month} onwards and ongoing or undated collections. Check older releases manually for earlier additions.`;
   checking,deferred:data.active&&!checking&&Date.now()/1000>=data.next_check_at,claimed:data.availability_claimed,
   subscribed:data.settings.subscriptions.length,errors:data.job.action==='check'&&['error','interrupted'].includes(data.job.phase)?(data.job.errors?.length?data.job.errors:['Incomplete check']):[],
   connection_message:!data.connected?'Connect your MMF account to check for downloads.':''
@@ -255,6 +255,6 @@ let progressInFlight=false;
 async function refreshProgress(){if(!data||progressInFlight)return;progressInFlight=true;try{const update=await request('progress',undefined,{signal:AbortSignal.timeout(5000)});Object.assign(data,update);render(false);}catch(e){/* Full refresh reports connection errors; keep the last known progress. */}finally{progressInFlight=false}}
 async function act(action,payload={}){try{notice('Working…');await request(action,payload);notice(action==='save'?'Subscriptions saved.':'');if(action==='save'){dirty=false}await refresh(action==='save'||action==='login')}catch(e){notice(e.message,true)}}
 $('save').onclick=()=>act('save',{revision:data.settings.revision,subscriptions:draft});for(const action of ['check','download','resume','stop'])$(action).onclick=()=>act(action);
+ $('check-older').onclick=()=>act('check',{check_scope:'older'});
 $('search').oninput=()=>{artistPage=0;artists()};$('subscription-filter').onchange=()=>{artistPage=0;artists()};$('artists-previous').onclick=()=>{artistPage--;artists()};$('artists-next').onclick=()=>{artistPage++;artists()};$('filter').onchange=()=>{page=0;queue()};$('previous').onclick=()=>{page--;queue()};$('next').onclick=()=>{page++;queue()};refresh(true).then(refreshCreators);let lastRefresh=0;setInterval(()=>{const now=Date.now();if(now-lastRefresh>=(data?.active?10000:3000)){lastRefresh=now;refresh()}refreshProgress()},500);
 })();
- $('check-older').onclick=()=>act('check',{check_scope:'older'});

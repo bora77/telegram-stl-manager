@@ -1,6 +1,6 @@
 # Version history
 
-## 0.2.17
+## 0.2.18
 
 - Speed up routine MyMiniFactory scans by checking the current release month and five preceding months instead of every past release.
 - Add Check older releases for manually finding additions to older collections. Historical downloads remain manual even with Auto-download enabled.

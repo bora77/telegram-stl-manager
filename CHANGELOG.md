@@ -1,5 +1,11 @@
 # Version history
 
+## 0.2.17
+
+- Speed up routine MyMiniFactory scans by checking the current release month and five preceding months instead of every past release.
+- Add Check older releases for manually finding additions to older collections. Historical downloads remain manual even with Auto-download enabled.
+- Keep ongoing welcome packs, loyalty collections and undated releases in routine checks, and retain previously detected files and download history.
+
 ## 0.2.15
 
 - Resume incomplete Telegram downloads using saved, checksum-verified chunks across retries and application restarts. Missing or damaged chunks are downloaded again. Older partial files without checkpoints restart from zero.

@@ -264,7 +264,7 @@ class Handler(SimpleHTTPRequestHandler):
                 self.reply_json(start_images(MMF,payload,from_mmf=self.path.endswith('/images')) if self.path.endswith(('/prepare','/images')) else start(MMF,payload));return
             if self.path.startswith('/api/mmf/'):
                 action=self.path.rsplit('/',1)[1]
-                result=(MMF.refresh_creators() if action=='creators' else MMF.login(payload) if action=='login' else MMF.save(payload) if action=='save' else MMF.stop() if action=='stop' else MMF.start(action,due=payload.get('due') is True,release=payload.get('release_key')))
+                result=(MMF.refresh_creators() if action=='creators' else MMF.login(payload) if action=='login' else MMF.save(payload) if action=='save' else MMF.stop() if action=='stop' else MMF.start(action,due=payload.get('due') is True,release=payload.get('release_key'),check_scope=payload.get('check_scope','recent')))
                 self.reply_json(result);return
             if self.path.startswith('/api/collages/'):
                 action=self.path.rsplit('/',1)[1]

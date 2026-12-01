@@ -44,6 +44,28 @@ def file_in_scope(item, start_month):
     except (KeyError,ValueError,TypeError,AttributeError):return False
 
 
+def recent_check_month(now=None):
+    now=now or datetime.now()
+    year,month=divmod(now.year*12+now.month-1-5,12)
+    return f'{year:04}-{month+1:02}'
+
+
+def check_release_month(obj,release):
+    label=release.get('label') or release.get('name') or ''
+    explicit=month_for('',label)
+    if explicit:return explicit
+    # Ongoing collections can receive deliveries for years. Their creation
+    # timestamp must not age them out of routine checks.
+    if re.search(r'\b(welcome|loyalty|bonus|rewards?)\b|\b\d+\s*(months?|years?)\b',label,re.I):return None
+    dates=[release.get('createdAt')]
+    if obj.get('source')=='TRIBE':dates.append(obj.get('libraryAddedAt'))
+    dates.extend([obj.get('publishedAt'),obj.get('createdAt'),obj.get('libraryAddedAt')])
+    for date in dates:
+        month,_=release_date_month('',date)
+        if month:return month
+    return month_for('',obj.get('name',''))
+
+
 def release_key(item):
     name=item.get('release') or item.get('object_name') or 'Unnamed release'
     month,_=release_date_month(name,item.get('release_created_at'))
@@ -257,7 +279,8 @@ class MMFManager:
         folders=folders_cache.get('folders',[]) if folders_cache.get('base')==base else sorted({i['folder'] for i in history if i.get('folder')}|{s['folder'] for s in settings.get('subscriptions',[]) if s.get('folder')})
         from app.disk_space import local_status, destination_status
         storage={**local_status(self.directory),'destination':destination_status(base)}
-        return {'storage':storage,'file_status_tokens':tokens,'existing_releases':existing_releases,'managed_releases':managed,'release_bot_settings':self.get('release_bot_settings',{}),'availability_claimed':bool(checked and self.get('download_checked_at',0)==checked),'collages':collages,'release_lifecycle':lifecycle,'preparations':prepared,'resumable':resumable,'connected':self.session.exists() and not self.get('auth_required',False),'settings':settings,'creators':self.get('creators',[]),'active':active,'job':job,'counts':counts,'checked_at':checked,'next_check_at':next_check_at(max(checked,attempt),interval),'interval_hours':interval/3600,'items':[{**i,'completed':i['key'] in known} for i in items],'folders':folders}
+        check_window={'from_month':recent_check_month(),'months':6,'older_checked_at':self.get('older_checked_at',0)} if self.provider=='mmf' else None
+        return {'check_window':check_window,'storage':storage,'file_status_tokens':tokens,'existing_releases':existing_releases,'managed_releases':managed,'release_bot_settings':self.get('release_bot_settings',{}),'availability_claimed':bool(checked and self.get('download_checked_at',0)==checked),'collages':collages,'release_lifecycle':lifecycle,'preparations':prepared,'resumable':resumable,'connected':self.session.exists() and not self.get('auth_required',False),'settings':settings,'creators':self.get('creators',[]),'active':active,'job':job,'counts':counts,'checked_at':checked,'next_check_at':next_check_at(max(checked,attempt),interval),'interval_hours':interval/3600,'items':[{**i,'completed':i['key'] in known} for i in items],'folders':folders}
     def login(self,payload):
         with self.idle():
             groups=self.client().login(payload.get('username'),payload.get('password'))
@@ -289,8 +312,10 @@ class MMFManager:
                 seen.add(cid);rows.append({'id':self.id_type(cid),'name':creators[cid]['name'],'folder':folder,'start_month':start})
             self.put('settings',{'revision':previous['revision']+1,'subscriptions':rows});self.put('checked_at',0);self.put('items',[]);self.put('queue',[]);self.put('attempted_at',0)
         return self.state()
-    def start(self,action,due=False,release=None):
+    def start(self,action,due=False,release=None,check_scope='recent',recent_only=False):
         if action not in ('check','download','resume','redownload'):raise MMFError('Unknown MMF task.')
+        if check_scope not in ('recent','older'):raise MMFError('Choose recent or older releases to check.')
+        if action=='check' and due and check_scope=='older':raise MMFError('Older release checks must be started manually.')
         lock=(self.directory/'worker.lock').open('a')
         try:
             try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
@@ -301,7 +326,9 @@ class MMFManager:
             if not settings.get('subscriptions') and action!='check':return {'started':False}
             if action=='download':
                 if not self.get('checked_at',0):raise MMFError('Check availability before starting downloads.')
-                known=self.completed();groups=releases(self.scoped_items(self.get('items',[])),self.store.config()['download_directory'])
+                known=self.completed();available_items=self.scoped_items(self.get('items',[]))
+                if recent_only and self.provider=='mmf':available_items=[i for i in available_items if i.get('auto_check_recent') is True]
+                groups=releases(available_items,self.store.config()['download_directory'])
                 if release is not None:
                     if not isinstance(release,str) or not re.fullmatch(r'[a-f0-9]{64}',release) or release not in groups:
                         raise MMFError('Choose an available release to download.')
@@ -334,6 +361,7 @@ class MMFManager:
                 self.put('queue',queue)
             if action=='check':self.put('attempted_at',time.time())
             self.put('stop',False);self.put('job',{'phase':'starting','action':action,'release_key':release,'message':'Starting '+self.label+' task…','errors':[]})
+            if action=='check':self.progress(check_scope=check_scope)
             log=os.open(self.directory/'worker.log',os.O_WRONLY|os.O_CREAT|os.O_APPEND,0o600)
             try:subprocess.Popen([sys.executable,'-m','app.'+self.provider+'_manager',str(self.root),action,str(lock.fileno())],pass_fds=(lock.fileno(),),stdin=subprocess.DEVNULL,stdout=log,stderr=log,start_new_session=True,cwd=self.root)
             finally:os.close(log)
@@ -343,9 +371,13 @@ class MMFManager:
     def stopped(self):return self.get('stop',False)
     def progress(self,**values):
         state=self.get('job',{});state.update(values);self.put('job',state)
-    def check(self):
+    def check(self,scope=None):
         started=time.monotonic()
-        self.progress(phase='checking',message='Loading MMF library…',done=0,total=0)
+        scope=scope or self.get('job',{}).get('check_scope','recent')
+        if scope not in ('recent','older','all'):raise MMFError('Invalid check scope.')
+        cutoff=recent_check_month()
+        previous=self.get('items',[])
+        self.progress(phase='checking',message='Loading MMF library…',done=0,total=0,check_scope=scope,check_from_month=cutoff)
         client=self.client()
         client.reconnecting=lambda attempt,total,seconds:self.progress(phase='reconnecting',message=f'Connection interrupted while checking files · retry {attempt}/{total} in {seconds}s',speed_mbps=0)
         groups=self.network(client.groups,'checking artists');self.put('creators',[{'id':int(g['id']),'name':g['name']} for g in groups])
@@ -373,7 +405,15 @@ class MMFManager:
         # Keep every entitlement until scope filtering: an old shared entry
         # must not hide the same model in a current Tribe release.
         selected.sort(key=lambda o:({'USER_GROUP':0,'FRONTIER':1,'TRIBE':2}[o['source']],str(o.get('release',''))))
-        downloadables={};models={int(obj['originalId']):obj for obj in selected};warnings=[]
+        recent_models=set()
+        for obj in selected:
+            source=obj['source'];owner=str(obj.get('campaignId')) if source=='FRONTIER' else str(obj['creatorId'])
+            release=labels.get((source,owner,str(obj.get('release'))),{})
+            month=check_release_month(obj,release)
+            if month is None or month>=cutoff:recent_models.add(int(obj['originalId']))
+        all_models={int(obj['originalId']):obj for obj in selected}
+        models={oid:obj for oid,obj in all_models.items() if scope=='all' or (oid in recent_models)==(scope=='recent')}
+        downloadables={};warnings=[]
         ignored_metadata_warnings=set(self.get('ignored_metadata_warnings',[]))
         self.progress(phase='checking',message=f'Checking {len(models)} MMF models…',done=0,total=len(models))
         fetch_many=getattr(client,'downloadables_many',None)
@@ -392,6 +432,7 @@ class MMFManager:
             source=obj['source'];cid=str(obj['creatorId']);owner=str(obj.get('campaignId')) if source=='FRONTIER' else cid
             sub=subs[cid];release=labels.get((source,owner,str(obj.get('release'))),{});label=release.get('label') or release.get('name') or ''
             oid=int(obj['originalId'])
+            if oid not in downloadables:continue
             for archive in downloadables[oid]:
                 try:
                     if not isinstance(archive,dict):raise ValueError('invalid file metadata')
@@ -417,7 +458,16 @@ class MMFManager:
                     item['release_created_at']=None if source=='FRONTIER' else release.get('createdAt') or obj.get('libraryAddedAt') or obj.get('publishedAt') or obj.get('createdAt')
                     if source=='TRIBE' and not release.get('createdAt') and obj.get('libraryAddedAt'):item['release_date_basis']='delivery_at'
                 item['key']=version_key(item);item['month']=overrides.get(item['key'],item['month'])
+                item['auto_check_recent']=oid in recent_models
                 items.append(item)
+        # Keep the last known file versions for releases outside this scan.
+        # Replace checked objects wholesale so removed/revised archives cannot linger.
+        for old in previous:
+            cid=str(old['creator_id']);oid=int(old['object_id'])
+            if cid in subs and oid not in models:
+                items.append({**old,'folder':subs[cid]['folder'],'start_month':subs[cid]['start_month'],
+                              'library_source':old.get('library_source') or 'USER_GROUP',
+                              'auto_check_recent':oid in recent_models})
         groups=releases(items,self.store.config()['download_directory'])
         from app.mmf_release_prepare import downloaded
         records=downloaded(self)
@@ -438,8 +488,11 @@ class MMFManager:
         for item in included:unique.setdefault(item['key'],item)
         included=list(unique.values())
         self.put('items',included);self.put('checked_at',time.time());client.save()
+        self.put('last_check_scope',scope)
+        if scope=='older':self.put('older_checked_at',self.get('checked_at'))
         count=len({release_key(i) for i in included})
         message=f'Check complete · {count} releases in scope.'
+        if scope!='all':message+=f' Checked {len(models)} models; {len(all_models)-len(models)} outside this {scope} scan kept from saved results.'
         if excluded:message+=f' {excluded} collections have no files in the selected update-date scope. Select All (archiving) to include older files.'
         if not subs:message='Artist list refreshed from Shared with me, Tribes and Frontiers. Select artists to check their files.'
         if warnings:message+=f' {len(warnings)} file metadata warnings; see details below. These files were not queued.'

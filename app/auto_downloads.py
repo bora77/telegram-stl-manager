@@ -89,8 +89,10 @@ class AutoDownloads:
             if job.get('action')=='check' and job.get('phase')!='complete':return
             checked=self.mmf.get('checked_at',0)
             if checked==self.mmf.get('download_checked_at',0):return
-            if not any(i['key'] not in known for i in self.mmf.scoped_items(self.mmf.get('items',[]))):return
-            start=lambda:self.mmf.start('download')
+            if self.mmf.get('last_check_scope')=='older':
+                entry['message']='Older releases checked. Start their downloads manually.';return
+            if not any(i['key'] not in known and i.get('auto_check_recent') is True for i in self.mmf.scoped_items(self.mmf.get('items',[]))):return
+            start=lambda:self.mmf.start('download',recent_only=True)
         if not checked or entry['last_check']==checked:return
         if not Path(config['download_directory']).is_dir():
             entry['message']='Waiting for the download folder to become available.';return

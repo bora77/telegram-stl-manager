@@ -1003,6 +1003,13 @@ without a usable update date are flagged and excluded unless All (archiving) is
 selected. Out-of-scope history stays recorded but is hidden from the queue.
 Opening **MMF → Artists** automatically refreshes the creator list without reconnecting,
 while showing saved artists immediately and preserving unsaved selections. Frontier pledges, add-ons and sign-up bonuses retain their names.
+Routine scans check the current release month and five preceding months. Use
+**Check older releases** for earlier dated releases and start their downloads
+manually, even if Auto-download is enabled. Cached listings/history are retained.
+Undated and ongoing welcome/reward collections stay in routine checks; explicitly
+dated older collections require the manual check. The starting-month filter on
+file update dates still applies. Routine scans refresh library metadata but skip
+older per-model file-list requests. No additional service or dependency is needed.
 For Tribe deliveries without release metadata, the library delivery date supplies the month,
 not the model creation date. Explicit release months take priority. A real Tribe
 membership takes precedence over a duplicate Frontier entry for unrecorded files.

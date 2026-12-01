@@ -31,7 +31,7 @@ class MMFTests(unittest.TestCase):
                 return [{'id':9,'label':'September 2026'}]
             def downloadables(self,oid):return {'archives':archives}
             def save(self):pass
-        with patch.object(self.manager,'client',return_value=Client()):self.manager.check()
+        with patch.object(self.manager,'client',return_value=Client()):self.manager.check(scope='all')
         self.assertEqual([i['filename'] for i in self.manager.get('items')],['valid.zip'])
         job=self.manager.get('job')
         self.assertEqual(job['phase'],'complete');self.assertEqual(job['done'],job['total'])
@@ -41,12 +41,12 @@ class MMFTests(unittest.TestCase):
         self.assertIn('not queued',job['message'])
         self.assertGreater(self.manager.get('checked_at'),0)
         self.manager.put('ignored_metadata_warnings',[job['warnings'][0]])
-        with patch.object(self.manager,'client',return_value=Client()):self.manager.check()
+        with patch.object(self.manager,'client',return_value=Client()):self.manager.check(scope='all')
         self.assertEqual(len(self.manager.get('job')['warnings']),5)
         self.assertNotIn(job['warnings'][0],self.manager.get('job')['warnings'])
         self.assertEqual([i['filename'] for i in self.manager.get('items')],['valid.zip'])
         archives[:]=[archives[-1]]
-        with patch.object(self.manager,'client',return_value=Client()):self.manager.check()
+        with patch.object(self.manager,'client',return_value=Client()):self.manager.check(scope='all')
         self.assertEqual(self.manager.get('job')['warnings'],[])
 
     def test_tribe_campaign_alias_uses_delivery_month_not_model_creation(self):
@@ -62,13 +62,13 @@ class MMFTests(unittest.TestCase):
             def metadata(self,path):return responses[path.removeprefix('/api/data-library/')]
             def downloadables(self,oid):calls.append(oid);return {'archives':[{'id':33,'size':3,'name':'model.zip','updatedAt':'2026-09-01T00:00:00Z'}]}
             def save(self):pass
-        with patch.object(self.manager,'client',return_value=Client()):self.manager.check()
+        with patch.object(self.manager,'client',return_value=Client()):self.manager.check(scope='all')
         result=self.manager.get('items');self.assertEqual(len(result),1)
         self.assertEqual(result[0]['library_source'],'TRIBE');self.assertEqual(result[0]['release_month'],'2026-09')
         self.assertEqual(result[0]['release_month_basis'],'delivery_at');self.assertEqual(calls,[22])
         # Explicit release months remain authoritative over delivery dates.
         responses['tribe_releases_metadata/1']=[{'id':objects[0]['release'],'label':'August 2026'}]
-        with patch.object(self.manager,'client',return_value=Client()):self.manager.check()
+        with patch.object(self.manager,'client',return_value=Client()):self.manager.check(scope='all')
         self.assertEqual(self.manager.get('items')[0]['release_month'],'2026-08')
 
     def test_old_shared_entitlement_cannot_hide_current_tribe_release(self):
@@ -83,14 +83,14 @@ class MMFTests(unittest.TestCase):
             def metadata(self,path):return responses[path.removeprefix('/api/data-library/')]
             def downloadables(self,oid):calls.append(oid);return {'archives':[{'id':33,'size':3,'name':'model.zip','updatedAt':'2026-09-01T00:00:00Z'}]}
             def save(self):pass
-        with patch.object(self.manager,'client',return_value=Client()):self.manager.check()
+        with patch.object(self.manager,'client',return_value=Client()):self.manager.check(scope='all')
         items=self.manager.get('items');self.assertEqual(len(items),1)
         self.assertEqual(items[0]['library_source'],'TRIBE');self.assertEqual(items[0]['release_month'],'2026-09')
         self.assertEqual(calls,[22])
         with self.manager.db() as db:db.execute('INSERT INTO completed VALUES (?,?)',(items[0]['key'],json.dumps(items[0])))
         self.manager.put('settings',{'subscriptions':[{'id':1,'name':'Example Creator','folder':'Example Creator','start_month':''}]})
         calls.clear()
-        with patch.object(self.manager,'client',return_value=Client()):self.manager.check()
+        with patch.object(self.manager,'client',return_value=Client()):self.manager.check(scope='all')
         result=self.manager.get('items');self.assertEqual(len(result),1)
         self.assertEqual(result[0]['release_key'],items[0]['release_key']);self.assertEqual(calls,[22])
 
@@ -119,7 +119,7 @@ class MMFTests(unittest.TestCase):
             def metadata(self,path):return responses[path.removeprefix('/api/data-library/')]
             def downloadables(self,oid):calls.append(oid);return {'archives':[{'id':oid,'size':10,'name':'model.zip','updatedAt':'2025-01-01T00:00:00Z' if oid==1 else '2026-08-01T00:00:00Z'}]}
             def save(self):pass
-        with patch.object(self.manager,'client',return_value=Client()):self.manager.check()
+        with patch.object(self.manager,'client',return_value=Client()):self.manager.check(scope='all')
         items=self.manager.get('items');byid={i['object_id']:i for i in items}
         self.assertEqual(set(byid),{2,3,4,5,6});self.assertEqual(calls.count(4),1);self.assertNotIn(7,calls)
         self.assertEqual(byid[2]['release_month'],'2026-08')
@@ -133,7 +133,7 @@ class MMFTests(unittest.TestCase):
         # History is retained, but moving the cutoff hides unchanged old files.
         responses['tribe_releases_metadata/1'][0]['label']='August 2026'
         self.manager.put('settings',{'subscriptions':[{'id':1,'name':'Example Creator','folder':'Example Creator','start_month':'2026-09'}]})
-        with patch.object(self.manager,'client',return_value=Client()):self.manager.check()
+        with patch.object(self.manager,'client',return_value=Client()):self.manager.check(scope='all')
         self.assertNotIn(original['key'],[i['key'] for i in self.manager.get('items')])
         self.assertIn(original['key'],self.manager.completed())
 
@@ -287,7 +287,7 @@ class MMFTests(unittest.TestCase):
                 return [{'originalId':22,'creatorId':1,'source':'USER_GROUP','type':'object','release':44,'name':'Old loyalty collection'}] if 'objectPreviews' in path else [{'id':44,'label':'1 Year Rewards'}]
             def downloadables(self,oid):return {'archives':[{'id':33,'name':'January2025Reward.zip','size':'3','updatedAt':'2025-01-01T00:00:00Z'}]}
             def save(self):pass
-        with patch.object(self.manager,'client',return_value=Client()):self.manager.check()
+        with patch.object(self.manager,'client',return_value=Client()):self.manager.check(scope='all')
         self.assertEqual(len(self.manager.get('items')),1);self.assertEqual(self.manager.get('items')[0]['month'],'2025-01')
         self.assertFalse(self.manager.completed());self.assertFalse((self.manager.directory/'staging').exists())
     def test_downloaded_old_month_stays_in_scope_for_late_additions(self):
@@ -303,7 +303,7 @@ class MMFTests(unittest.TestCase):
                 {'id':98,'name':'original.zip','size':'9','updatedAt':'2025-01-01T00:00:00Z'},
                 {'id':97,'name':'undated.zip','size':'9','updatedAt':None}]}
             def save(self):pass
-        with patch.object(self.manager,'client',return_value=Client()):self.manager.check()
+        with patch.object(self.manager,'client',return_value=Client()):self.manager.check(scope='all')
         self.assertEqual([i['archive_id'] for i in self.manager.get('items')],[99])
         self.assertEqual([i['archive_id'] for i in self.manager.state()['items']],[99])
         self.assertIn(self.item['key'],self.manager.completed())

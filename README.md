@@ -415,12 +415,18 @@ page is open. Downloads start manually by default; the queue’s Auto-download t
 found, **Check for downloads** to refresh availability, and **Resume** for an
 unfinished run. Failed releases are reported while the run continues with others.
 
-The starting-month cutoff uses each file's **last-updated date**, so an update to
-an older collection can still be detected. Undated files are excluded from
-month-limited checks; **All (archiving)** includes them. Historical records are
-retained even when they are outside the selected scope. Checks inspect older
-models too, because their timestamps do not reliably indicate changes to attached
-archives. Failed or stopped checks preserve the previous availability results.
+Routine MMF scans inspect the current release month and the five preceding
+months. Undated releases and ongoing welcome/reward collections remain in
+routine checks; explicitly dated older bonus/welcome collections age out normally.
+**Check older releases** manually checks the earlier dated releases. Older cached
+listings and downloaded history are retained. Historical detections require a
+manual download action, even with Auto-download enabled. Library/collection
+metadata is still refreshed, but routine checks avoid older per-model file-list requests.
+
+The artist's starting-month cutoff remains a separate filter based on each file's
+**last-updated date**. Updates to an older collection can be found with the manual
+older-release check. Undated file updates are excluded from month-limited scope;
+**All (archiving)** includes them. Failed or stopped checks preserve previous results.
 
 ### Release names and folders
 

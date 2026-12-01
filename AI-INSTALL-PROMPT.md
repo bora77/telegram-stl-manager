@@ -166,6 +166,12 @@ changes to existing user archives as an installation test.
   release. Verify Telegram Queue/Artists, Organize folders, Collages and
   Configuration; MMF navigation appears only if Show MyMiniFactory is enabled under Configuration → Subscriber Distribution channels.
 - MMF supports Shared with me, Tribes and Frontiers archive downloads.
+  Routine scans check the current release month and five preceding months.
+  **Check older releases** checks earlier dated releases manually. Historical
+  detections require a manual download action even when Auto-download is enabled.
+  Older cached listings/history are retained. Undated and ongoing welcome/reward
+  collections stay in routine checks; explicitly dated older collections age out.
+  Library metadata still refreshes; older per-model file-list requests are skipped.
   MMF's month-limited scope uses each file's last-updated date, not its release
   name. Late additions to old collections qualify; folder placement keeps the
   original release. Undated files are flagged and require All (archiving).

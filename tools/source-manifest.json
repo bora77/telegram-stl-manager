@@ -102,6 +102,7 @@
     "windows/Install.cmd",
     "windows/share-helper.py",
     "windows/session.sh",
+    "tests/test_mmf_check_window.py",
     "windows/Install.ps1",
     "windows/Uninstall.cmd",
     "windows/Uninstall.ps1",

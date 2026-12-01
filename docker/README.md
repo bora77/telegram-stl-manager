@@ -59,6 +59,11 @@ launcher; restarting the computer does not automatically start this package.
 
 ## Updates and recovery
 
+Routine MMF checks cover the current release month plus five previous months,
+and ongoing/undated collections. Use **Check older releases** for earlier dated
+releases, then start their downloads manually. Cached history is retained. The
+same behavior applies in Docker, with no additional service or dependency.
+
 Telegram connection-engine closures use bounded automatic download retries.
 Stop cancels recovery. A new attempt verifies and reuses saved Telegram chunks,
 requesting missing or damaged ranges. Older partial files without a checkpoint

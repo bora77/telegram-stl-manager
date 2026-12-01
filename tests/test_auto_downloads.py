@@ -62,7 +62,7 @@ class AutoDownloadTests(unittest.TestCase):
         self.store.read=Mock(return_value={'revision':2})
         self.store.runs=Mock();self.store.runs.status.return_value={'state':'completed'}
         self.available=Mock();self.available.status.return_value={'checked_at':123,'files':2,'checking':False,'errors':[]}
-        self.values={'checked_at':456,'download_checked_at':0,'items':[{'key':'new'}],'queue':[],'job':{'action':'check','phase':'complete'}}
+        self.values={'checked_at':456,'download_checked_at':0,'items':[{'key':'new','auto_check_recent':True}],'queue':[],'job':{'action':'check','phase':'complete'}}
         self.mmf=Mock();self.mmf.session=self.root/'session';self.mmf.session.touch()
         self.mmf.get.side_effect=lambda k,d=None:self.values.get(k,d)
         self.mmf.busy.return_value=False;self.mmf.completed.return_value=set();self.mmf.pending_redownload_keys.return_value=set()
@@ -77,11 +77,19 @@ class AutoDownloadTests(unittest.TestCase):
         for payload in ({'provider':'gumroad','enabled':True},{'provider':'mmf','enabled':'yes'}):
             with self.assertRaises(ValueError):self.auto.save(payload)
 
+    def test_historical_mmf_detections_require_manual_download(self):
+        self.auto.save({'provider':'mmf','enabled':True})
+        self.values['last_check_scope']='older';self.auto.tick();self.mmf.start.assert_not_called()
+        self.values['last_check_scope']='recent';self.values['items']=[{'key':'old','auto_check_recent':False}]
+        self.auto.tick();self.mmf.start.assert_not_called()
+        self.values['items'].append({'key':'new','auto_check_recent':True});self.auto.tick()
+        self.mmf.start.assert_called_once_with('download',recent_only=True)
+
     def test_two_clients_start_each_check_only_once(self):
         self.auto.save({'provider':'telegram','enabled':True});self.auto.save({'provider':'mmf','enabled':True})
         self.auto.tick();AutoDownloads(self.store,self.available,self.mmf).tick()
         self.store.runs.start.assert_called_once_with({'revision':2,'config_revision':1,'mode':'detected'})
-        self.mmf.start.assert_called_once_with('download')
+        self.mmf.start.assert_called_once_with('download',recent_only=True)
         self.available.status.return_value['checked_at']=124;self.values['checked_at']=457
         self.auto.tick();self.assertEqual(self.store.runs.start.call_count,2);self.assertEqual(self.mmf.start.call_count,2)
 

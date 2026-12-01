@@ -75,6 +75,7 @@ def finalize(collages,payload):
                 name=settings.get('card_name','Collage');kind=settings.get('card_kind') or ('overview' if len(settings.get('labels',{}))>1 or 'overview' in name.casefold() else 'model')
                 files.append({'filename':j['filename'],'size':j['bytes'],'sha256':j['sha256'],'export_id':j['id'],'kind':kind,'label':name if kind=='model' else 'Collage'})
             data={'format':FORMAT,'created_at':time.time(),'files':files}
+            if release.get('batch'):data['batch']=release['batch']
             if old:collages.store.atomic_write(collages.cache/('set-backup-'+uuid.uuid4().hex+'.json'),old)
             fd,name=pinned.parent(release['month']+'/'+MANIFEST);temporary='.collage-set-'+uuid.uuid4().hex+'.tmp'
             try:

@@ -175,6 +175,73 @@ class BotCLI(FakeCLI):
         if '--photo' not in args:self.incoming('Your upload looks complete',[{'Text':'Complete','Data':'Y29tcGxldGU='}])
 
 class BotUploadTests(UploadTests):
+    def test_channel_only_loyalty_upload_is_named_before_transfer(self):
+        from app.mmf_release_flow import creator_key
+        self.manager.put('release_bot_settings',{'profile':'eve','destination':'@example_bot'})
+        self.manager.put('eve_creator_names',{'@example_bot:'+creator_key('Example'):'Ex ample'})
+        row=self.begin();row['delivery'].update(creator='Example',release_kind='loyalty')
+        client=FakeCLI();execute(self.manager,row,client)
+        self.assertEqual(client.uploads,['Ex ample - Loyalty - 2026-09.jpg','Ex ample - Loyalty - 2026-09.7z'])
+        self.assertEqual(row['messages'][-1]['caption'],'Ex ample - Loyalty')
+        self.assertTrue(self.archive.exists());self.assertTrue(self.collage.exists())
+        from app.mmf_release_upload import pad_source
+        self.assertEqual(pad_source(self.manager,self.plan['id'])['id'],row['id'])
+
+    def test_channel_naming_reads_existing_bot_prompt_and_caches_spelling(self):
+        from app.mmf_release_upload import channel_naming
+        from app.mmf_release_flow import creator_key
+        self.manager.put('release_bot_settings',{'profile':'eve','destination':'@example_bot'})
+        row={'delivery':{'mode':'pad','creator':'3DArtGuy','release_kind':'loyalty'}}
+        class HistoryOnly:
+            def _run(self,args,*rest,**kwargs):
+                assert args[:2]==['stl','release-history']
+                Path(args[args.index('--output')+1]).write_text(json.dumps({'messages':[
+                    {'id':1,'raw':{'Out':True,'Message':'Invented - Loyalty'}},
+                    {'id':2,'raw':{'Out':False,'Message':'The filename should start with:\n3D Art Guy - Loyalty'}}]}))
+        naming=channel_naming(self.manager,row,self.plan,HistoryOnly(),Path(self.temp.name))
+        self.assertEqual(naming['creator'],'3D Art Guy')
+        self.assertEqual(self.manager.get('eve_creator_names')['@example_bot:'+creator_key('3DArtGuy')],'3D Art Guy')
+        self.assertEqual(channel_naming(self.manager,row,self.plan,None,None),naming)
+
+    def test_loyalty_repairs_old_pad_names_once_then_reuses_correct_upload(self):
+        import base64
+        old=self.begin();old_client=FakeCLI();execute(self.manager,old,old_client)
+        client=BotCLI();client.pad_messages=old_client.messages
+        original=client._run
+        def run(args,*rest,**kwargs):
+            if args[1]=='release-bot':
+                action=args[args.index('--action')+1];value=args[args.index('--value')+1]
+                if action=='text':
+                    client.incoming('Select creator',[{'Text':'Ex ample','Data':base64.b64encode(b'creator').decode()}]);return
+                if action=='callback':
+                    callback=base64.b64decode(value)
+                    if callback==b'creator':client.incoming('Select type',[{'Text':'Loyalty','Data':base64.b64encode(b'loyalty').decode()}]);return
+                    if callback==b'loyalty':client.incoming('Upload a release for Ex ample. The filename should start with: Ex ample - Loyalty');return
+            return original(args,*rest,**kwargs)
+        client._run=run
+        row=self.begin_bot();row['delivery'].update(release_kind='loyalty',month=None)
+        execute(self.manager,row,client)
+        self.assertTrue(client.completed)
+        self.assertEqual(len(client.uploads),2)
+        self.assertTrue(all(name.startswith('Ex ample - Loyalty - ') for name in client.uploads))
+        archive=next(m for m in row['messages'] if m['kind']=='archive')
+        self.assertEqual(archive['caption'],'Ex ample - Loyalty')
+        self.assertEqual(row['files'][-1]['source_name'],self.archive.name)
+        self.assertTrue(self.archive.exists())
+        client.uploads=[];client.completed=False
+        self.archive.unlink();self.collage.unlink()
+        again=self.begin_bot();again['delivery'].update(release_kind='loyalty',month=None)
+        execute(self.manager,again,client)
+        self.assertEqual(client.uploads,[]);self.assertTrue(client.completed)
+
+    def test_eve_rejection_is_reported_without_waiting_for_complete(self):
+        from app.mmf_release_flow import BotConversation
+        from unittest.mock import Mock
+        reply={'id':5,'raw':{'Out':False,'Message':'Your release info does not match the loyalty format, try: Example - Loyalty'}}
+        bot=BotConversation(None,None,{'profile':'eve'},lambda label:[reply],Mock())
+        with patch('app.mmf_release_flow.time.sleep',side_effect=AssertionError('Should not wait')):
+            with self.assertRaisesRegex(ValueError,'Eve rejected.*loyalty format'):bot.finish()
+
     def test_multiple_collages_upload_before_archives_then_all_forward(self):
         from app.file_delivery import digest
         from app.collage_sets import FORMAT,MANIFEST
@@ -243,6 +310,28 @@ class BotUploadTests(UploadTests):
         self.assertEqual(actions,[('text','/start'),('callback','Y3JlYXRvcg=='),('callback','d2VsY29tZQ==')])
         self.assertEqual(choice['creator'],'Ex ample')
         self.assertTrue(conversation.upload_filename('Welcome Pack.7z').startswith('Ex ample - Welcome Pack'))
+
+    def test_loyalty_selects_standard_category_and_appends_only_when_present(self):
+        from app.mmf_release_flow import BotConversation
+        for existing in (False,True):
+            for numbered_addendum in (False,True):
+                client=BotCLI();actions=[]
+                def run(args,*rest,**kwargs):
+                    value=args[args.index('--value')+1];actions.append(value)
+                    if value=='/start':client.incoming('Select creator',[{'Text':'3D Art Guy','Data':'creator'},{'Text':'This Month','Data':'wrong-month'}])
+                    elif value=='creator':client.incoming('Please select a release type:',[{'Text':'Monthly','Data':'monthly'},{'Text':'Welcome Pack','Data':'welcome'},{'Text':'Loyalty','Data':'loyalty'},{'Text':'Special','Data':'special'}])
+                    elif value=='loyalty':
+                        if existing:client.incoming('A release for 3D Art Guy - Loyalty already exists. What do you want to do.',[{'Text':'Append to release','Data':'append'}])
+                        else:client.incoming('Upload a release for 3D Art Guy or click paused when there was no release this month. The filename should start with: \n3D Art Guy - Loyalty')
+                    elif value=='append':client.incoming('Upload additional files for 3D Art Guy 1234 The filename should start with: 3D Art Guy - Loyalty')
+                    else:raise AssertionError('Unexpected loyalty command: '+value)
+                client._run=run
+                choice={'profile':'eve','creator':'3DArtGuy','month':None,'release_kind':'loyalty','append':numbered_addendum,'destination':'@example_bot'}
+                conversation=BotConversation(client,Path(self.temp.name),choice,lambda label:client.messages,lambda *args:None)
+                conversation.begin()
+                self.assertEqual(actions,['/start','creator','loyalty']+(['append'] if existing else []))
+                self.assertEqual(conversation.upload_filename('1 Year Rewards Addendum 1.7z.002'),'3D Art Guy - Loyalty - 1 Year Rewards Addendum 1.7z.002')
+                self.assertNotIn('Complete',actions)
 
     def test_failed_channel_upload_never_starts_bot(self):
         row=self.begin_bot();client=BotCLI();original=client._run

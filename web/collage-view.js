@@ -212,7 +212,7 @@ el('folder-search').oninput=filterFolders;el('folder').onchange=loadMonths;el('m
 el('open-release').onclick=async()=>{
  if(opening)return;opening=true;error();el('open-release').disabled=true;const folder=el('folder').value,month=el('month').value,version=pickerVersion;
  el('picker-status').textContent='Reading image dimensions and saved draft…';
- try{await Promise.allSettled([...pendingDrafts]);const result=await api('/api/collages/open',{folder,month});if(version!==pickerVersion||folder!==el('folder').value||month!==el('month').value)return;
+ try{await Promise.allSettled([...pendingDrafts]);const params=new URLSearchParams(location.search),batchScope=params.get('folder')===folder&&params.get('month')===month&&params.get('batch')?{batch:params.get('batch'),provider:params.get('provider')}:{};const result=await api('/api/collages/open',{folder,month,...batchScope});if(version!==pickerVersion||folder!==el('folder').value||month!==el('month').value)return;
   const c={...result,draft:structuredClone(result.selection),byId:new Map(result.images.map(i=>[i.id,i])),active:0,layoutSeq:0,preview:null,exports:result.exports||[]};
   c.savedSignature=signature(result.selection);c.draft.images=c.draft.images.map(id=>id&&c.byId.has(id)&&!c.byId.get(id).reason?id:null);context=c;
   renderCards(c);
@@ -226,8 +226,8 @@ el('open-release').onclick=async()=>{
   el('collage-grid').querySelectorAll('.slot').forEach(n=>n.remove());el('canvas-title').textContent='';
   const artist=folder.replace(/^[-! ]+/,'').trim()||folder,date=month.match(/(?:^|[^0-9])(20[0-9]{2}-(?:0[1-9]|1[0-2]))(?:$|[^0-9])/);
   const label=date?date[1]:month.toLowerCase().startsWith(artist.toLowerCase()+' ')?month.slice(artist.length).replace(/^[ _-]+/,''):month;
-  const filename=artist+'-'+label+'.jpg';
-  history.replaceState(null,'','/collages?'+new URLSearchParams({folder,month,...(selectedArchive?{archive:selectedArchive}:{})}));
+  const filename=result.filename||artist+'-'+label+'.jpg';
+  history.replaceState(null,'','/collages?'+new URLSearchParams({folder,month,...batchScope,...(selectedArchive?{archive:selectedArchive}:{})}));
   el('workspace').hidden=false;el('empty-state').hidden=true;el('preview-details').hidden=true;el('destination').textContent=`${folder}/${month}/${filename} · Replaces the previous collage, keeping a local backup`;el('picker-status').textContent=`${folder} · ${month} · ${c.images.length} images`;
   listWarnings('scan-warnings',result.warnings);renderGallery();renderExports();changed();pollExports(c);
   if(autoRequested){if(!c.draft.images.some(Boolean))await autoFill(false);else el('auto-status').textContent='Existing draft kept. Use Auto-fill to replace its selection.';}

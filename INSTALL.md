@@ -1010,6 +1010,17 @@ Undated and ongoing welcome/reward collections stay in routine checks; explicitl
 dated older collections require the manual check. The starting-month filter on
 file update dates still applies. Routine scans refresh library metadata but skip
 older per-model file-list requests. No additional service or dependency is needed.
+Release rows distinguish monthly, welcome-pack, ongoing loyalty and other named
+collections. For addenda, extract images and save a collage (one image is enough)
+for the new file batch before packaging. The editor scopes images and drafts to
+that batch; review candidates from shared galleries. Eve routes loyalty rewards
+to the creator's Loyalty category, creating it if absent or appending when it
+exists. Other named collections use your channel or Custom bot conversation.
+Loyalty retries replace incorrectly named older channel uploads once, using Eve's
+creator spelling and Loyalty filename/caption prefix. Correct uploads are reused;
+local archives are unchanged. Bot format rejections are shown directly.
+The same naming applies to channel-only uploads. Creator spelling is cached from
+Eve's replies/menu; resolving it does not send files or publish a release.
 For Tribe deliveries without release metadata, the library delivery date supplies the month,
 not the model creation date. Explicit release months take priority. A real Tribe
 membership takes precedence over a duplicate Frontier entry for unrecorded files.

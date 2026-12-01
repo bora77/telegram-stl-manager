@@ -1,5 +1,13 @@
 # Version history
 
+## 0.2.19
+
+- Distinguish monthly releases, welcome packs, ongoing loyalty rewards and named collections in distribution queues.
+- Give addenda their own image selection and collage drafts, with single-image support and saved image receipts for each package.
+- Support Eve's Loyalty category, creating or appending according to the bot's reply.
+- Use consistent loyalty filenames and captions for channel-only and bot releases, without repeating the artist name. Older incompatible channel uploads are replaced once; compatible uploads are reused.
+- Show bot format rejections immediately and clear obsolete workflow errors after a successful retry, preserving attempt history.
+
 ## 0.2.18
 
 - Speed up routine MyMiniFactory scans by checking the current release month and five preceding months instead of every past release.

@@ -84,6 +84,8 @@
     "tools/start-runtime.sh",
     "app/mmf_client.py",
     "app/mmf_manager.py",
+    "app/release_batches.py",
+    "tests/test_release_batches.py",
     "app/mmf_reconcile.py",
     "tests/test_mmf_reconcile.py",
     "tests/test_mmf_history_preview.py",

@@ -270,11 +270,25 @@ class Handler(SimpleHTTPRequestHandler):
                 action=self.path.rsplit('/',1)[1]
                 if action=='set':
                     from app.collage_sets import finalize
+                    selected_release=self.collages.release(payload.get('release_id'))
+                    selected_batch=selected_release.get('batch')
+                    if selected_batch:
+                        from app.release_batches import collage_context
+                        provider=selected_batch['provider']
+                        if provider not in ('mmf','gumroad'):raise ValueError('Choose a supported release provider.')
+                        collage_context(MMF if provider=='mmf' else GUMROAD,selected_release['folder'],selected_release['month'],selected_batch['id'])
                     result=finalize(self.collages,payload)
                 elif action=='auto-fill':
                     from app.collage_auto import start
                     result=start(self.collages,payload)
-                elif action=='open':result=self.collages.index(payload.get('folder'),payload.get('month'))
+                elif action=='open':
+                    context=images=None
+                    if payload.get('batch'):
+                        from app.release_batches import collage_context
+                        provider=payload.get('provider')
+                        if provider not in ('mmf','gumroad'):raise ValueError('Choose a supported release provider.')
+                        context,images=collage_context(MMF if provider=='mmf' else GUMROAD,payload.get('folder'),payload.get('month'),payload['batch'])
+                    result=self.collages.index(payload.get('folder'),payload.get('month'),context,images)
                 elif action=='selection':result=self.collages.save_selection(payload)
                 elif action=='layout':result=self.collages.layout(payload)
                 elif action=='preview':result=self.collages.preview(payload)

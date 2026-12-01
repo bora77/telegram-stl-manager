@@ -62,7 +62,7 @@ def busy(manager):
 
 def completion_ready(row):
     files=row.get('files',[]);messages=row.get('messages',[])
-    return (row.get('delivery',{}).get('mode')=='bot' and row.get('delivery',{}).get('profile')=='eve'
+    return (not row.get('bot_rejected') and row.get('delivery',{}).get('mode')=='bot' and row.get('delivery',{}).get('profile')=='eve'
             and len(files)>=2 and len(files)==len(messages)
             and all(f.get('uploaded')==f.get('size') and m.get('message_id')
                     for f,m in zip(files,messages)))
@@ -73,13 +73,13 @@ def pad_source(manager,plan_id):
     plan=next((p for p in rows(manager) if p['id']==plan_id),{})
     expected={Path(o['path']).name:o for o in plan.get('outputs',[])}
     from app.collage_sets import read as read_collage_set
-    collage_set=read_collage_set(plan['directory']) if plan.get('directory') else None
+    collage_set=plan.get('collage_set') or (read_collage_set(plan['directory']) if plan.get('directory') else None)
     def matches_plan(row):
         if collage_set:
             wanted={(f['filename'],f['size'],f['sha256']) for f in collage_set['files']}
-            actual={(f.get('name'),f.get('size'),f.get('sha256')) for f,m in zip(row.get('files',[]),row.get('messages',[])) if m.get('kind')=='collage'}
+            actual={(f.get('source_name',f.get('name')),f.get('size'),f.get('sha256')) for f,m in zip(row.get('files',[]),row.get('messages',[])) if m.get('kind')=='collage'}
             if actual!=wanted:return False
-        archives=[f for f in row.get('files',[]) if f.get('name') in expected]
+        archives=[{**f,'name':f.get('source_name',f.get('name'))} for f in row.get('files',[]) if f.get('source_name',f.get('name')) in expected]
         return len(archives)==len(expected) and all(
             ('size' not in expected[f['name']] or f.get('size')==expected[f['name']]['size']) and
             ('sha256' not in expected[f['name']] or f.get('sha256')==expected[f['name']]['sha256']) for f in archives)
@@ -116,6 +116,20 @@ def status(manager):
         return {'active':active,'attempts':rows}
 
 
+def plan_collages(plan, archive):
+    receipt=plan.get('collage_set')
+    if not receipt:return require_release_collages(archive)
+    from app.mmf_release_prepare import verified
+    paths=[]
+    for entry in receipt['files']:
+        name=entry['filename']
+        if Path(name).name!=name:raise ValueError('Invalid saved collage filename.')
+        path=verified(str(Path(plan['directory'])/name),entry,plan['base'])
+        paths.append(path)
+    if not paths:raise ValueError('Save a collage or single image for this batch.')
+    return paths
+
+
 def inputs(manager,plan):
     base=Path(manager.store.config()['download_directory']).resolve(strict=True)
     folder=Path(plan['directory'])
@@ -129,8 +143,51 @@ def inputs(manager,plan):
         if output.get('size') is not None and p.stat().st_size!=output['size']:raise ValueError('The release archive differs from its prepared version. Restore or rebuild it before uploading.')
         archives.append(p)
     if not archives:raise ValueError('Prepare this release before uploading.')
-    collage=require_release_collage(archives[0])
+    collage=plan_collages(plan,archives[0])[0]
     return collage,archives
+
+
+def channel_naming(manager,row,plan,client,work):
+    """Apply loyalty naming to channel-only uploads as well as bot workflows."""
+    if row.get('bot_naming'):return row['bot_naming']
+    choice=row.get('delivery',{})
+    first=next(iter(plan.get('items',[])),{})
+    from app.release_batches import release_type
+    kind=choice.get('release_kind') or (plan.get('batch') or {}).get('kind') or release_type(first.get('release',''),first.get('release_month'))
+    if kind!='loyalty':return None
+    from app.mmf_release_flow import BotConversation,creator_key
+    creator=choice.get('creator') or first.get('creator')
+    if not creator:raise ValueError('The loyalty release is missing its creator name.')
+    settings=manager.get('release_bot_settings',{})
+    bot=settings.get('destination') if settings.get('profile','eve')=='eve' else None
+    naming={'profile':'eve','creator':creator,'release_kind':'loyalty','month':None}
+    if bot:
+        alias_key=bot.casefold()+':'+creator_key(creator)
+        aliases=manager.get('eve_creator_names',{})
+        canonical=aliases.get(alias_key)
+        if not canonical:
+            def export(label):
+                output=work/('naming-'+label+'.json')
+                client._run(['stl','release-history','--chat',bot,'--output',output],work,lambda:False,timeout=60)
+                return json.loads(output.read_text())['messages']
+            # Recent menus and upload prompts often already contain the name;
+            # prefer those to starting another bot conversation.
+            messages=export('history');names=set()
+            for m in messages:
+                raw=m.get('raw',{})
+                if raw.get('Out'):continue
+                names.update(b['Text'] for b in BotConversation.buttons(m) if creator_key(b.get('Text',''))==creator_key(creator))
+                for line in raw.get('Message','').splitlines():
+                    match=re.fullmatch(r'(.+?) - (?:Loyalty|Welcome Pack|\d{2}-\d{2})',line.strip())
+                    if match and creator_key(match[1])==creator_key(creator):names.add(match[1])
+            if len(names)>1:raise ValueError('Eve returned ambiguous creator spellings; review the bot before uploading.')
+            canonical=next(iter(names),None)
+            if not canonical:
+                conversation=BotConversation(client,work,{**naming,'destination':bot},export,lambda *args:None)
+                canonical=conversation.resolve_creator()
+            aliases[alias_key]=canonical;manager.put('eve_creator_names',aliases)
+        naming['creator']=canonical
+    return naming
 
 
 def start(manager,payload):
@@ -239,7 +296,8 @@ def execute(manager,row,client=None):
     from app.mmf_release_prepare import rows
     plan=next(p for p in rows(manager) if p['id']==row['preparation_id'])
     row['title']=plan['title'];save(manager,row)
-    if row.get('delivery',{}).get('mode')=='bot' and not row.get('completion_only') and not pad_source(manager,plan['id']):
+    loyalty=(row.get('delivery',{}).get('mode')=='bot' and row.get('delivery',{}).get('profile')=='eve' and row.get('delivery',{}).get('release_kind')=='loyalty')
+    if row.get('delivery',{}).get('mode')=='bot' and not loyalty and not row.get('completion_only') and not pad_source(manager,plan['id']):
         target=manager.store.config().get('release_pad_destination','')
         if not re.fullmatch(r'-[1-9][0-9]{0,18}',target):raise ValueError('Choose Your Telegram Release Channel in Configuration before releasing through a bot.')
         pad={'id':uuid.uuid4().hex,'preparation_id':plan['id'],'title':plan['title'],'destination':target,
@@ -277,6 +335,8 @@ def execute(manager,row,client=None):
             allowed=client.destinations()['destinations']
             peer=next((d for d in allowed if d['id']==row['destination']),None)
             if not peer:raise CLIError('The saved Release Pad is unavailable or does not allow uploads.')
+            row['bot_naming']=channel_naming(manager,row,plan,client,work)
+            save(manager,row)
         row['destination_title']=peer['title']
         if row.get('completion_only'):
             if not conversation or not completion_ready(row):raise ValueError('No verified bot delivery to finish.')
@@ -291,6 +351,29 @@ def execute(manager,row,client=None):
             row['finished_at']=time.time();update('complete','Release published and confirmed by the bot.')
             return
         source=pad_source(manager,plan['id']) if conversation else None
+        if loyalty:
+            # Resolve the canonical creator spelling from Eve before naming the
+            # channel upload. No media or completion is sent by begin().
+            conversation.begin()
+            from app.mmf_release_flow import creator_key
+            aliases=manager.get('eve_creator_names',{})
+            aliases[row['delivery']['destination'].casefold()+':'+creator_key(row['delivery']['creator'])]=conversation.choice['creator']
+            manager.put('eve_creator_names',aliases)
+            prefix=conversation.choice['creator']+' - Loyalty'
+            compatible=source and all(
+                m.get('caption','').startswith(prefix) and
+                (m['kind']=='collage' or m['filename'].startswith(prefix+' - '))
+                for m in source['messages'])
+            if not compatible:
+                target=manager.store.config().get('release_pad_destination','')
+                if not re.fullmatch(r'-[1-9][0-9]{0,18}',target):raise ValueError('Choose Your Telegram Release Channel in Configuration.')
+                update('preparing','Correcting loyalty filenames in your release channel; this older upload needs one replacement transfer.' if source else 'Preparing the loyalty release-channel upload.')
+                pad={'id':uuid.uuid4().hex,'preparation_id':plan['id'],'title':plan['title'],'destination':target,
+                     'delivery':{'mode':'pad','destination':target},'state':'preparing','message':'Uploading with Eve-compatible names.',
+                     'created_at':time.time(),'messages':[],'number':row['number'],'parent_upload_id':row['id'],
+                     'bot_naming':dict(conversation.choice)}
+                save(manager,pad);execute(manager,pad,client)
+                source=pad_source(manager,plan['id'])
         if conversation and not source:raise ValueError('A verified release-channel upload is required before forwarding to the bot.')
         if source:
             forward_existing(manager,row,source,conversation,client,work,export,update)
@@ -299,9 +382,10 @@ def execute(manager,row,client=None):
             return
         with release_lock(manager.root,plan['base'],plan['folder'],plan['release_folder']):
             collage,archives=inputs(manager,plan)
-            collages=require_release_collages(archives[0]);sources=[*collages,*archives]
+            collages=plan_collages(plan,archives[0]);sources=[*collages,*archives]
             from app.collage_sets import photo_labels
-            labels=photo_labels(manager.root,plan['directory'])
+            labels=({f['filename']:f.get('label','Collage') for f in plan['collage_set']['files']}
+                    if plan.get('collage_set') else photo_labels(manager.root,plan['directory']))
             if shutil.disk_usage(work).free<sum(p.stat().st_size for p in sources)+64*1024*1024:raise ValueError('Not enough local space to stage the release upload.')
             staged=[]
             # Snapshot the current release files, including deliberate local replacements.
@@ -315,14 +399,22 @@ def execute(manager,row,client=None):
                 staged.append({'path':str(source),'name':source.name,'kind':'collage' if photo else 'archive','caption':plan['title']+' · '+labels.get(source.name,'Collage') if photo else plan['title'],'size':target.stat().st_size,'sha256':checksum,'uploaded':0,'state':'queued'})
             row['files']=staged;row['total']=sum(f['size'] for f in staged);row['bytes']=0;save(manager,row)
         if conversation:conversation.begin()
+        naming=conversation
+        if row.get('bot_naming'):
+            from app.mmf_release_flow import BotConversation
+            naming=BotConversation(None,None,row['bot_naming'],None,None)
         for info in staged:
-            info['name']=conversation.upload_filename(info['name']) if conversation else info['name']
+            if naming:
+                info['source_name']=info['name']
+                info['name']=naming.upload_filename(info['name'])
+                label=labels.get(info['source_name'],'Collage') if info['kind']=='collage' else None
+                info['caption']=naming.upload_caption(plan['title'],label)
         for index,info in enumerate(staged):
             if conversation:conversation.checkpoint()
             path=work/Path(info['path']).name
             photo=info['kind']=='collage'
             before={m['id'] for m in export(f'before-{index}')}
-            update('uploading',f'Uploading {index+1}/{len(staged)}: {path.name}')
+            update('uploading',f'Uploading {index+1}/{len(staged)}: {info["name"]}')
             # The app's archive gate expects the artist/month folder structure.
             send_dir=work/'send'/Path(plan['folder'])/Path(plan['release_folder']);send_dir.mkdir(parents=True,exist_ok=True)
             sent_path=send_dir/info['name']
@@ -344,7 +436,7 @@ def execute(manager,row,client=None):
                 save(manager,row)
             client._run(args,work,lambda:False,tick=tick,timeout=3600)
             tick();info['state']='verifying';row['speed_mbps']=0
-            update('verifying',f'Verifying {path.name} at the selected destination.')
+            update('verifying',f'Verifying {info["name"]} at the selected destination.')
             matches=[]
             for m in export(f'after-{index}'):
                 raw=m['raw'];media=raw.get('Media') or {}
@@ -361,6 +453,7 @@ def execute(manager,row,client=None):
             record_publication(manager,row,confirmation)
         row['finished_at']=time.time();update('complete','Release published and confirmed by the bot.' if conversation else 'Release uploaded and verified.')
     except Exception as error:
+        if 'Eve rejected the release:' in str(error):row['bot_rejected']=True
         row['speed_mbps']=0
         if 'current' in row and row['files'][row['current']]['state']!='complete':row['files'][row['current']]['state']='failed'
         row['finished_at']=time.time();update('failed',str(error)+' Re-upload is available.');raise
@@ -392,7 +485,10 @@ def forward_existing(manager,row,source,conversation,client,work,export,update):
                      '--message',message['message_id'],'--random-id',info['random_id'],
                      '--output',work/f'forward-{index}.json'],work,lambda:False,timeout=120)
         matches=[]
-        for m in export(f'after-forward-{index}'):
+        replies=export(f'after-forward-{index}')
+        for m in replies:
+            if m['id'] not in before:conversation.check_rejection(m)
+        for m in replies:
             raw=m['raw'];media=raw.get('Media') or {}
             # The CLI serializes absent TL headers as an object of zero values.
             # Only populated fields indicate retained forwarding attribution.

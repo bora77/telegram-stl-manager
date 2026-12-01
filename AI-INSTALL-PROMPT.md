@@ -172,6 +172,17 @@ changes to existing user archives as an installation test.
   Older cached listings/history are retained. Undated and ongoing welcome/reward
   collections stay in routine checks; explicitly dated older collections age out.
   Library metadata still refreshes; older per-model file-list requests are skipped.
+  Release types distinguish monthly releases, welcome packs and ongoing loyalty
+  or named collections. Addenda require their own batch collage or single image.
+  Queue links scope the editor to the new file versions; shared galleries need
+  review. Eve uses its Loyalty category for loyalty rewards, creating or appending
+  according to the bot's reply. Other named collections use the release channel
+  or Custom bot flow. No additional dependency is required.
+  Loyalty retries replace incompatible old channel uploads once with Eve's
+  canonical creator/Loyalty filename and caption. Correct uploads are reused;
+  local archive names remain unchanged. Format rejections appear directly.
+  Channel-only loyalty uploads use the same naming, resolving and caching creator
+  spelling from Eve's replies/menu without sending files or publishing a release.
   MMF's month-limited scope uses each file's last-updated date, not its release
   name. Late additions to old collections qualify; folder placement keeps the
   original release. Undated files are flagged and require All (archiving).

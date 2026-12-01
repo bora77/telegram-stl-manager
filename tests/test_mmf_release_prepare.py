@@ -12,7 +12,40 @@ from app.file_delivery import digest
 from app.release_images import listing
 from app.subscription_store import SubscriptionStore
 
+def save_batch_image(manager,directory):
+    from app.release_batches import batch
+    from app.mmf_release_prepare import downloaded
+    from app.collage_sets import MANIFEST,FORMAT
+    from app.collages import collage_filename
+    group=downloaded(manager);context=batch(manager,group,rows(manager))
+    image=directory/collage_filename({'folder':'Artist','month':directory.name})
+    (directory/MANIFEST).write_text(json.dumps({'format':FORMAT,'batch':context,'files':[
+        {'filename':image.name,'size':image.stat().st_size,'sha256':digest(image)}]}))
+
 class PrepareTests(unittest.TestCase):
+    def test_successful_addendum_upload_clears_failed_workflow_without_publication(self):
+        from app.mmf_release_prepare import save
+        from app.mmf_release_upload import save as save_upload,attempts
+        with tempfile.TemporaryDirectory() as d:
+            manager=MMFManager(SubscriptionStore(Path(d)));rows(manager);attempts(manager)
+            base={'number':0,'state':'complete','release_key':'release','title':'Release','directory':d}
+            save(manager,{**base,'id':'original','keys':['A'],'publication':{'keys':['A']}})
+            save(manager,{**base,'id':'addendum','number':1,'keys':['B']})
+            failed={'id':'failed','preparation_id':None,'state':'failed','title':'Release','created_at':10,
+                    'delivery':{'mode':'pad','destination':'-123'},'workflow':{'release_key':'release','keys':['A','B']}}
+            retry={'id':'retry','preparation_id':'addendum','state':'complete','created_at':20,'delivery':failed['delivery']}
+            save_upload(manager,failed);save_upload(manager,retry)
+            def shown():return any(p['id'] is None for p in preparation_status(manager)['release']['packages'])
+            self.assertFalse(shown())
+            self.assertEqual(next(r for r in attempts(manager) if r['id']=='failed')['state'],'failed')
+            self.assertEqual(preparation_status(manager)['release']['published_keys'],['A'])
+            for change in ({'state':'failed'},{'created_at':5},{'delivery':{'mode':'pad','destination':'-456'}}):
+                save_upload(manager,{**retry,**change});self.assertTrue(shown())
+            save_upload(manager,retry)
+            for change in ({'state':'queued'},{'delivery':{'mode':'bot','destination':'@example_bot'}},
+                           {'workflow':{'release_key':'release','keys':['A','B','C']}}):
+                save_upload(manager,{**failed,**change});self.assertTrue(shown())
+
     def test_repack_uses_auto_or_fixed_thread_setting(self):
         from app.mmf_repack import repack,command
         with tempfile.TemporaryDirectory() as d:
@@ -125,6 +158,9 @@ class PrepareTests(unittest.TestCase):
             images=directory/'release_images';images.mkdir()
             Image.new('RGB',(32,48),'red').save(images/'gallery.png')
             with patch.object(manager.store,'config',return_value={'download_directory':str(base),'release_stl_cleaner':'delicates','release_compression_level':0}),patch.object(manager,'state',return_value={'items':[]}),patch('app.mmf_release_prepare.Popen'),patch.object(manager,'progress',wraps=manager.progress) as progress:
+                save_batch_image(manager,directory)
+                image=images/'gallery.png'
+                manager.put('prepared_images:'+item['release_key'],{'keys':['A'],'images':[{'path':str(image),'size':image.stat().st_size,'sha256':digest(image)}]})
                 start(manager,{'release_key':item['release_key']});plan=rows(manager)[0]
                 self.assertEqual(plan['stl_cleaner'],'delicates');execute(manager,plan)
                 input_events=[c.kwargs for c in progress.call_args_list if c.kwargs.get('phase')=='verifying_inputs']
@@ -153,7 +189,10 @@ class PrepareTests(unittest.TestCase):
             with patch.object(manager.store,'config',return_value={'release_pad_destination':'-123','download_directory':d}),patch.object(manager,'state',return_value={'active':True,'items':[item]}),patch('app.mmf_release_upload.start',return_value={'started':True}) as upload,patch('app.mmf_release_prepare.start') as package,patch('app.telegram_cli.require_release_collage'):
                 route(manager,payload);package.assert_not_called();self.assertEqual(upload.call_args.args[1]['preparation_id'],'old')
                 with self.assertRaisesRegex(ValueError,'changed'):route(manager,{**payload,'keys':['B']})
-                item['key']='B';route(manager,{**payload,'keys':['B']});package.assert_not_called()
+                item['key']='B'
+                with self.assertRaisesRegex(ValueError,'own collage'):route(manager,{**payload,'keys':['B']})
+                with patch('app.release_batches.validate_collage'):route(manager,{**payload,'keys':['B']})
+                package.assert_not_called()
                 self.assertEqual(upload.call_args.args[1]['workflow']['keys'],['B'])
                 self.assertEqual(upload.call_args.args[1]['delivery']['destination'],'-123')
                 item['completed']=False
@@ -187,9 +226,10 @@ class PrepareTests(unittest.TestCase):
             with patch.object(manager.store,'config',return_value={'download_directory':str(base)}),patch.object(manager,'state',return_value={'items':[]}),patch('app.mmf_release_prepare.Popen'):
                 with self.assertRaisesRegex(Exception,'collage'):start(manager,{'release_key':key})
                 Image.new('RGB',(64,64),'blue').save(directory/collage_filename({'folder':'Artist','month':directory.name}))
+                save_batch_image(manager,directory)
                 start(manager,{'release_key':key});plan=rows(manager)[0];execute(manager,plan)
                 self.assertEqual(Path(plan['outputs'][0]['path']),directory/'Artist Campaign.7z')
-                install('B');start(manager,{'release_key':key})
+                install('B');save_batch_image(manager,directory);start(manager,{'release_key':key})
                 addendum=next(p for p in rows(manager) if p['number']==1)
                 self.assertEqual(addendum['keys'],['B']);execute(manager,addendum)
                 self.assertEqual(Path(addendum['outputs'][0]['path']),directory/'Artist Campaign Addendum 1.7z')
@@ -267,13 +307,15 @@ class PrepareTests(unittest.TestCase):
                     execute(manager,reuse)
 
                 with self.assertRaisesRegex(ValueError,'No new'):start(manager,{'release_key':key})
-                install(['A','B','C']);start(manager,{'release_key':key});plan=next(p for p in rows(manager) if p['number']==1)
+                install(['A','B','C'])
+                with self.assertRaisesRegex(ValueError,'own collage'):start(manager,{'release_key':key})
+                save_batch_image(manager,folder);start(manager,{'release_key':key});plan=next(p for p in rows(manager) if p['number']==1)
                 self.assertEqual(plan['keys'],['C']);self.assertTrue(plan['title'].endswith('Addendum 1'))
                 # Failed retries reuse the same plan and number.
                 start(manager,{'release_key':key});self.assertEqual(len(rows(manager)),2)
                 execute(manager,plan);_,entries=listing(Path(plan['outputs'][0]['path']),root,lambda:False)
                 self.assertEqual([e['name'] for e in entries],['C/model.stl'])
-                install(['A','B','C2']);start(manager,{'release_key':key});plan=next(p for p in rows(manager) if p['number']==2)
+                install(['A','B','C2']);save_batch_image(manager,folder);start(manager,{'release_key':key});plan=next(p for p in rows(manager) if p['number']==2)
                 self.assertEqual(plan['keys'],['C2'])
                 # Known but undownloaded files block a new release.
                 with patch.object(manager,'state',return_value={'items':[{'release_key':key,'completed':False}]}):

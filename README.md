@@ -430,6 +430,26 @@ older-release check. Undated file updates are excluded from month-limited scope;
 
 ### Release names and folders
 
+Releases distinguish monthly releases, welcome packs, ongoing loyalty rewards,
+and other named collections. Each new addendum uses only file versions not
+already packaged. **Extract images → Create collage → Make release** prepares
+that batch: the collage editor opens its source images with a separate saved
+draft. One image is enough. Images clearly dated to other months are excluded;
+shared archives and mixed product galleries still need a visual review.
+
+Each new package keeps its selected collage receipts, so later addenda cannot
+silently replace its upload images. Eve supports monthly releases, welcome
+packs and ongoing loyalty collections. Loyalty selects the creator's **Loyalty**
+category, creates a release if absent, or selects **Append to release** when one
+exists. Other named collections require your release channel or a configured
+Custom bot conversation. Existing folders and download history are retained.
+Eve loyalty uploads use the bot's creator spelling and Loyalty prefix in both
+filename and caption, including channel-only uploads. The tool remembers Eve's
+creator spelling; when needed it reads the bot's recent replies or creator menu
+without sending release files. An older incompatible channel upload is replaced once
+when you retry; correctly named uploads are reused. Local archives keep their
+names. Bot format rejections are reported directly instead of waiting for Complete.
+
 The queue follows the artist's collections: monthly releases, Welcome Packs,
 loyalty rewards and named Frontier collections. Expand a release to see its files.
 

@@ -101,6 +101,8 @@ def releases(items, base=None):
         for item in group:
             item['release_key']=key;item['release_folder']=folder
             item['release_month']=month
+            from app.release_batches import release_type
+            item['release_type']=release_type(name,month)
             _,item['release_month_basis']=release_date_month(item.get('release') or item.get('object_name') or 'Unnamed release',item.get('release_created_at'))
             if item['release_month_basis']=='created_at' and item.get('release_date_basis') in ('delivery_at','published_at'):item['release_month_basis']=item['release_date_basis']
             item['release_display_name']=folder if month else name
@@ -275,6 +277,21 @@ class MMFManager:
             collages[key]=entry.get('collage') or {'valid':saved_collage if not checked_entry else False,'exists':saved_collage if not checked_entry else False,'ready':bool(item.get('images_checked')) if not checked_entry else False,'folder':item.get('folder'),'release':item.get('release_folder'),'pending':not lifecycle[key]['finished'] and not checked_entry}
             if entry.get('collage') and entry.get('token')!=tokens[key] and not lifecycle[key]['finished']:collages[key]={**collages[key],'pending':True}
             if entry.get('managed'):managed[key]=entry['managed']
+        from app.release_batches import batch,candidate_images
+        from app.mmf_release_prepare import rows as preparation_rows
+        plans=preparation_rows(self)
+        for key,group in releases(items).items():
+            context=batch(self,group,plans)
+            if not context:continue
+            collage=collages.get(key)
+            if not collage:continue
+            fresh=[records[i['key']] for i in group if i['key'] in context['keys'] and i['key'] in records]
+            candidates=candidate_images(fresh,self.get('prepared_images:'+key,{}))
+            if context['required'] or candidates:collage['scope']=context
+            if context['required']:
+                collage['valid']=bool(collage.get('valid') and (collage.get('batch') or {}).get('id')==context['id'])
+                collage['exists']=collage['valid']
+                collage['ready']=bool(candidates)
         folders_cache=self.get('view_folders',{})
         folders=folders_cache.get('folders',[]) if folders_cache.get('base')==base else sorted({i['folder'] for i in history if i.get('folder')}|{s['folder'] for s in settings.get('subscriptions',[]) if s.get('folder')})
         from app.disk_space import local_status, destination_status

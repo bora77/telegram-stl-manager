@@ -106,7 +106,8 @@ def preparation_status(manager):
     from app.mmf_release_upload import status
     uploads=status(manager)
     result={}
-    for plan in sorted(rows(manager),key=lambda p:p['number']):
+    plans=rows(manager)
+    for plan in sorted(plans,key=lambda p:p['number']):
         key=plan['release_key'];summary=result.setdefault(key,{'number':-1,'keys':[],'published_keys':[]})
         summary['upload_active']=uploads['active']
         if plan['state']=='complete':
@@ -127,9 +128,23 @@ def preparation_status(manager):
         if not row.get('workflow') or row.get('preparation_id'):continue
         key=row['workflow']['release_key'];summary=result.setdefault(key,{'number':-1,'keys':[],'published_keys':[]})
         workflow_keys=set(row['workflow'].get('keys',[]))
-        if row['state'] in ('failed','interrupted','cancelled') and workflow_keys and workflow_keys<=set(summary['published_keys']):
-            # Preserve the attempt in history, but it is superseded by publication
-            # of every exact file version it was meant to release.
+        resolved_keys=set(summary['published_keys'])
+        # A later successful upload resolves the earlier workflow error even
+        # before publication, but only for the same destination and file versions.
+        choice=row.get('delivery',{})
+        route=(choice.get('mode','pad'),choice.get('destination',row.get('destination')))
+        if route[1]:
+            successful_plans=set()
+            for attempt in uploads['attempts']:
+                target=attempt.get('delivery',{})
+                if (attempt['state']=='complete' and attempt.get('created_at',0)>row.get('created_at',0)
+                    and (target.get('mode','pad'),target.get('destination',attempt.get('destination')))==route):
+                    successful_plans.add(attempt.get('preparation_id'))
+            for plan in plans:
+                if plan['release_key']==key and plan['state']=='complete' and plan['id'] in successful_plans:
+                    resolved_keys.update(plan['keys'])
+        if row['state'] in ('failed','interrupted','cancelled') and workflow_keys and workflow_keys<=resolved_keys:
+            # Keep the original attempt unchanged in history, not as an open task.
             continue
         summary['upload_active']=uploads['active']
         summary.setdefault('packages',[]).append({'id':None,'title':row['title'],'published':False,'attempted':True,
@@ -188,14 +203,14 @@ def confirm_released(manager, payload):
             raise ValueError('A verified successful upload is required before confirming publication.')
         # A replaced/test archive must not mark the original source versions as published.
         expected={(Path(f['path']).name,f.get('size'),f.get('sha256')) for f in plan.get('outputs',[])}
-        actual={(f['name'],f.get('size'),f.get('sha256')) for f in upload.get('files',[]) if f.get('kind')=='archive' or not f.get('name','').lower().endswith('.jpg')}
+        actual={(f.get('source_name',f['name']),f.get('size'),f.get('sha256')) for f in upload.get('files',[]) if f.get('kind')=='archive' or not f.get('name','').lower().endswith('.jpg')}
         if not expected or expected!=actual or any(not f[2] for f in expected):
             raise ValueError('Uploaded archives differ from the prepared release. Upload the real prepared archives first.')
         from app.collage_sets import read as read_collage_set
-        collage_set=read_collage_set(plan['directory']) if plan.get('directory') else None
+        collage_set=plan.get('collage_set') or (read_collage_set(plan['directory']) if plan.get('directory') else None)
         if collage_set:
             expected_images={(i['filename'],i['size'],i['sha256']) for i in collage_set['files']}
-            actual_images={(i.get('name'),i.get('size'),i.get('sha256')) for i in upload.get('files',[]) if i.get('kind')=='collage' or i.get('name','').lower().endswith('.jpg')}
+            actual_images={(i.get('source_name',i.get('name')),i.get('size'),i.get('sha256')) for i in upload.get('files',[]) if i.get('kind')=='collage' or i.get('name','').lower().endswith('.jpg')}
             if expected_images!=actual_images:raise ValueError('Uploaded collages differ from the selected collage set. Upload the saved set first.')
         plan['publication']={'confirmed_at':time.time(),'method':'user_confirmation',
                              'upload_id':upload['id'],'keys':list(plan['keys'])}
@@ -243,6 +258,9 @@ def release_collages(items, base,validate=True):
             result[key]={'valid':valid,'exists':valid or (collage.is_file() and not collage.is_symlink()),
                          'ready':has_release_images(images),
                          'folder':folder,'release':release}
+            from app.collage_sets import read
+            try:result[key]['batch']=(read(directory) or {}).get('batch')
+            except ValueError:result[key]['batch']=None
         except OSError:continue
     return result
 
@@ -282,6 +300,12 @@ def prepare_images(manager, key,from_mmf=False):
     from app.release_images import extract_images
     group=[i for i in downloaded(manager) if i['release_key']==key]
     if not group:raise ValueError('Downloaded release is missing.')
+    from app.release_batches import batch
+    current={i['key'] for i in manager.scoped_items(manager.get('items',[])) if i.get('release_key')==key}
+    if current:group=[i for i in group if i['key'] in current]
+    context=batch(manager,group,rows(manager))
+    if not context:raise ValueError('No new or updated files need release images.')
+    group=[i for i in group if i['key'] in context['keys']]
     first=group[0];base=manager.store.config()['download_directory']
     work=manager.directory/'release-images'/key;work.mkdir(parents=True,exist_ok=True)
     records=[];warnings=[];seen=set()
@@ -343,6 +367,9 @@ def start(manager,payload,synchronous=False):
             group=[i for i in group if i['key'] in current_keys]
         if not group:raise ValueError('Choose a downloaded release.')
         directory=Path(manager.store.config()['download_directory'])/group[0]['folder']/group[0]['release_folder']
+        from app.release_batches import batch,validate_collage
+        context=batch(manager,group,history)
+        collage_receipt=validate_collage(directory,context)
         require_release_collage(directory/'release.7z',action='making the release')
         # Do not silently issue a partial release while known files await downloading.
         pending=[p for p in history if p['release_key']==key and p['state']!='complete']
@@ -363,6 +390,9 @@ def start(manager,payload,synchronous=False):
             plan={'id':hashlib.sha256((key+':'+str(number)+':'+os.urandom(16).hex()).encode()).hexdigest(),'release_key':key,'number':number,'title':title,'keys':[i['key'] for i in delta],'items':delta,'state':'pending','base':manager.store.config()['download_directory'],'folder':group[0]['folder'],'release_folder':group[0]['release_folder']}
             save(manager,plan)
         config=manager.store.config()
+        from app.release_batches import matches
+        plan['batch']=context if context and (context['required'] or matches(collage_receipt,context)) else None
+        if collage_receipt:plan['collage_set']=collage_receipt
         plan['delivery']=payload.get('delivery')
         plan.setdefault('compression_level',config.get('release_compression_level',7))
         plan['compression_threads']=config.get('release_compression_threads',0)
@@ -433,6 +463,8 @@ def execute(manager,plan):
                          cleaner_file=filename,cleaner_index=index+1,cleaner_total=total,cleaner_done=index+(percent==100),cleaner_file_percent=percent,cleaner_seconds=round(now-cleaner_started[0],1))
     with release_lock(manager.root,plan['base'],plan['folder'],plan['release_folder'],manager.stopped):
         release_archive=Path(plan['base'])/plan['folder']/plan['release_folder']/'release.7z'
+        from app.release_batches import validate_collage,candidate_images
+        if plan.get('batch'):validate_collage(release_archive.parent,plan['batch'])
         require_release_collage(release_archive,action='making the release')
         manifests={};selected={}
         for item in plan['items']:
@@ -473,10 +505,12 @@ def execute(manager,plan):
             for r in manifest.get('images',[]):images[r['path']]=r
         for record in manager.get('prepared_images:'+plan['release_key'],{}).get('images',[]):
             images.setdefault(record['path'],record)
+        if plan.get('batch'):
+            images={r['path']:r for r in candidate_images(plan['items'],manager.get('prepared_images:'+plan['release_key'],{}))}
         image_paths={str(verified(r['path'],r,plan['base'])) for r in images.values()}
         image_dir=release_archive.parent/'release_images'
         if image_dir.is_symlink():raise ValueError('Release images folder must not be a symbolic link.')
-        for image in image_dir.glob('*'):
+        for image in ([] if plan.get('batch') else image_dir.glob('*')):
             if image.suffix.lower() in ('.jpg','.jpeg','.png','.webp'):
                 if image.is_symlink() or not image.is_file():raise ValueError('Invalid release image: '+image.name)
                 image_paths.add(str(image))

@@ -65,6 +65,8 @@ def collage_title(folder,release):
 
 def output_filename(release,settings):
     name=collage_filename(release)
+    batch=release.get('batch')
+    if batch:name=name[:-4]+(f"-Addendum {batch['number']}" if batch['number'] else '-Batch')+'-'+batch['id'][:8]+'.jpg'
     if settings.get('card_name'):
         from app.release_images import safe_component
         name=name[:-4]+'-'+safe_component(settings['card_name'])+'.jpg'
@@ -85,6 +87,7 @@ class CollageStore:
                 CREATE TABLE IF NOT EXISTS images(id TEXT PRIMARY KEY,release_id TEXT NOT NULL,relative TEXT NOT NULL,
                     name TEXT NOT NULL,identity TEXT NOT NULL,width INTEGER,height INTEGER,format TEXT,reason TEXT,archive TEXT);
                 CREATE TABLE IF NOT EXISTS selections(release_id TEXT PRIMARY KEY,revision INTEGER NOT NULL,data TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS release_batches(release_id TEXT PRIMARY KEY,data TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS previews(id TEXT PRIMARY KEY,release_id TEXT NOT NULL,recipe TEXT NOT NULL,created REAL NOT NULL);
                 CREATE TABLE IF NOT EXISTS exports(id TEXT PRIMARY KEY,release_id TEXT NOT NULL,preview_id TEXT NOT NULL,
                     filename TEXT NOT NULL,state TEXT NOT NULL,message TEXT,phase TEXT,done INTEGER,total INTEGER,
@@ -104,7 +107,10 @@ class CollageStore:
         if not row:raise CollageError('Open an artist and release first.')
         if row['base'] != str(Path(self.store.config()['download_directory']).resolve()):
             raise CollageError('Download folder changed. Open the release again.')
-        return dict(row)
+        result=dict(row)
+        with self.db() as db:batch=db.execute('SELECT data FROM release_batches WHERE release_id=?',(release_id,)).fetchone()
+        if batch:result['batch']=json.loads(batch[0])
+        return result
 
     @contextmanager
     def pinned(self, release):
@@ -156,10 +162,17 @@ class CollageStore:
                 finally:connection.close()
         return result
 
-    def index(self, folder, month):
+    def index(self, folder, month, batch=None, batch_images=None):
         if not valid_release_folder(month):raise CollageError('Choose a release folder.')
         base = str(Path(self.store.config()['download_directory']).resolve(strict=True))
         release = {'id': key([base, folder, month]), 'base': base, 'folder': folder, 'month': month}
+        allowed=None
+        if batch:
+            release['id']=key([base,folder,month,batch['id']]);release['batch']=batch
+            allowed=set()
+            for image in batch_images or []:
+                try:allowed.add(str(Path(image['path']).relative_to(Path(base)/folder/month/'release_images')))
+                except ValueError:continue
         found, warnings = [], []
         with self.pinned(release) as pinned:
             fd, _ = pinned.parent(month+'/release_images/placeholder')
@@ -174,6 +187,7 @@ class CollageStore:
                             try:walk(child, relative, depth+1)
                             finally:os.close(child)
                         elif entry.is_file(follow_symlinks=False) and Path(entry.name).suffix.lower() in IMAGES:
+                            if allowed is not None and str(relative) not in allowed:continue
                             found.append((str(relative), identity(entry.stat(follow_symlinks=False))))
                             if len(found) > 5000:raise CollageError('This release has more than 5,000 images. Split it into smaller releases first.')
             try:walk(fd)
@@ -201,13 +215,17 @@ class CollageStore:
                 records.append(record)
         with self.db() as db:
             db.execute('INSERT OR IGNORE INTO releases VALUES(:id,:base,:folder,:month)', release)
+            if batch:db.execute('INSERT OR REPLACE INTO release_batches VALUES(?,?)',(release['id'],json.dumps(batch)))
             for record in records:
                 db.execute('INSERT OR REPLACE INTO images VALUES(:id,:release_id,:relative,:name,:identity,:width,:height,:format,:reason,:archive)', record)
             selection = db.execute('SELECT * FROM selections WHERE release_id=?', (release['id'],)).fetchone()
         draft = json.loads(selection['data']) if selection else {'images': [None]*6, 'layout': 'rows', 'shape': 'square', 'theme': 'dark', 'title': collage_title(folder,month)}
         if draft.get('title')==folder.lstrip('-! ')+' · '+month:draft['title']=collage_title(folder,month)
+        if batch:
+            if not selection:draft['title']=batch['title']
+            warnings.append('Only this batch’s source images are shown. Shared archives or product galleries can include other models; review the selection before saving.')
         return {'release': {k:release[k] for k in ('id','folder','month')}, 'images': [self.public_image(r) for r in records],
-                'selection': draft, 'revision': selection['revision'] if selection else 0, 'warnings': warnings, 'exports': self.exports(release['id'])}
+                'filename':output_filename(release,{}),'selection': draft, 'revision': selection['revision'] if selection else 0, 'warnings': warnings, 'exports': self.exports(release['id'])}
 
     @staticmethod
     def public_image(record):

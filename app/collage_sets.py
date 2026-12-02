@@ -6,6 +6,7 @@ import re
 import sqlite3
 import time
 import uuid
+from contextlib import nullcontext
 from app.file_delivery import digest,mount_identity,release_lock
 
 MANIFEST='.collage-set.json'
@@ -56,7 +57,7 @@ def photo_labels(root,directory):
         labels[entry['filename']]=label
     return labels
 
-def finalize(collages,payload):
+def finalize(collages,payload,*,release_locked=False):
     release=collages.release(payload.get('release_id'));ids=payload.get('export_ids')
     if not isinstance(ids,list) or not 1<=len(ids)<=1000 or any(not isinstance(i,str) for i in ids) or len(set(ids))!=len(ids):raise ValueError('Choose distinct completed collage exports.')
     jobs=[collages.export_status(i) for i in ids]
@@ -64,7 +65,7 @@ def finalize(collages,payload):
     filenames=[j['filename'].casefold() for j in jobs]
     if len(set(filenames))!=len(filenames):raise ValueError('Give each collage a different output name.')
     folder=Path(release['base'])/release['folder']/release['month']
-    with release_lock(collages.root,release['base'],release['folder'],release['month']):
+    with nullcontext() if release_locked else release_lock(collages.root,release['base'],release['folder'],release['month']):
         mount_identity(release['base'])
         old=read(folder)
         with collages.pinned(release) as pinned:

@@ -30,6 +30,7 @@ def main():
             target.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(ROOT/rel,target)
         for name in ('Dockerfile', 'entrypoint.sh', '.dockerignore','update-helper.py','sync-launchers.sh'):
             shutil.copy2(ROOT/'docker'/name, support/name)
+        shutil.copy2(ROOT/'tools/build-draco.py',support/'build-draco.py')
         for name in ('Start.command', 'Stop.command', 'Update.command', 'compose.yaml', 'README.md'):
             shutil.copy2(ROOT/'docker'/name, package/name)
         for path in (ROOT/'docker/launchers').iterdir():

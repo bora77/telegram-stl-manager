@@ -71,10 +71,11 @@ def completion_ready(row):
 def pad_source(manager,plan_id):
     from app.mmf_release_prepare import rows
     plan=next((p for p in rows(manager) if p['id']==plan_id),{})
-    expected={Path(o['path']).name:o for o in plan.get('outputs',[])}
+    from app.storage_conversion import upload_outputs
     from app.collage_sets import read as read_collage_set
     collage_set=plan.get('collage_set') or (read_collage_set(plan['directory']) if plan.get('directory') else None)
     def matches_plan(row):
+        expected={Path(o['path']).name:o for o in upload_outputs(plan,row)}
         if collage_set:
             wanted={(f['filename'],f['size'],f['sha256']) for f in collage_set['files']}
             actual={(f.get('source_name',f.get('name')),f.get('size'),f.get('sha256')) for f,m in zip(row.get('files',[]),row.get('messages',[])) if m.get('kind')=='collage'}
@@ -202,6 +203,21 @@ def enqueue(manager,payload):
     try:
         try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB);active=False
         except BlockingIOError:active=True
+        if payload.get('stop_storage'):
+            plan=next((p for p in rows(manager) if p['id']==payload['stop_storage']),None)
+            if not plan or plan.get('storage',{}).get('state')!='running':raise ValueError('No storage conversion is running for this release.')
+            manager.put('storage_stop:'+plan['id'],True);return {'stopping':True}
+        if payload.get('retry_storage'):
+            plan=next((p for p in rows(manager) if p['id']==payload['retry_storage']),None)
+            if not plan:raise ValueError('Choose an existing release.')
+            source=next((r for r in reversed(sorted(attempts(manager),key=lambda r:r.get('created_at',0))) if r['preparation_id']==plan['id'] and r['state']=='complete' and r.get('messages')),None)
+            if not source:raise ValueError('A verified upload is required before storage conversion.')
+            if any(r.get('storage_only') and r['preparation_id']==plan['id'] and r['state'] in ACTIVE for r in attempts(manager)):raise FileExistsError('Storage conversion is already queued.')
+            row={'id':uuid.uuid4().hex,'preparation_id':plan['id'],'title':plan['title'],'storage_only':True,'source_upload_id':source['id'],
+                 'state':'queued','message':'Queued to retry storage only.','created_at':time.time(),'files':[],'messages':[],'delivery':{},'number':0}
+            save(manager,row)
+            if not active:launch(manager,row,lock)
+            return {'queued':True,'attempt_id':row['id']}
         if payload.get('retry_completion'):
             row=next((r for r in attempts(manager) if r['id']==payload['retry_completion']),None)
             if not row or row['state'] not in ('failed','interrupted') or not completion_ready(row):
@@ -242,8 +258,9 @@ def enqueue(manager,payload):
         history=attempts(manager)
         if any(r['state'] in ACTIVE and ((workflow and r.get('workflow',{}).get('release_key')==workflow['release_key']) or (plan['id'] and r['preparation_id']==plan['id'])) for r in history):
             raise FileExistsError('This release is already uploading or queued.')
-        row={'id':uuid.uuid4().hex,'preparation_id':plan['id'],'title':plan['title'],'destination':destination,'delivery':choice,'state':'queued','message':'Preparing upload.','created_at':time.time(),'messages':[],
+        row={'id':uuid.uuid4().hex,'preparation_id':plan['id'],'title':plan['title'],'destination':destination,'delivery':choice,'storage_mode':manager.store.config().get('release_draco_mode','off'),'state':'queued','message':'Preparing upload.','created_at':time.time(),'messages':[],
              'number':1+bool(plan.get('test_upload'))+sum(r['preparation_id']==plan['id'] for r in history)}
+        row['storage_config']={k:v for k,v in manager.store.config().items() if k in ('release_volume_mib','release_compression_level','release_compression_threads')}
         if workflow:row['workflow']=workflow
         save(manager,row)
         if not active:launch(manager,row,lock)
@@ -295,6 +312,19 @@ def drain(manager,lock_fd):
 def execute(manager,row,client=None):
     from app.mmf_release_prepare import rows
     plan=next(p for p in rows(manager) if p['id']==row['preparation_id'])
+    if row.get('storage_only'):
+        from app.storage_conversion import after_upload
+        source=next(r for r in attempts(manager) if r['id']==row['source_upload_id'] and r['state']=='complete')
+        after_upload(manager,plan,source)
+        plan=next(p for p in rows(manager) if p['id']==row['preparation_id'])
+        if plan.get('publication') and plan.get('storage',{}).get('state')=='complete':
+            from app.mmf_release_prepare import cleanup_published_sources
+            cleanup_published_sources(manager,plan)
+        if plan.get('storage',{}).get('state')=='complete' and not plan['storage'].get('cleanup_warning'):
+            source.pop('storage_warning',None);source['message']='Release published and confirmed by the bot.' if source.get('delivery',{}).get('mode')=='bot' else 'Release uploaded and verified.'
+            save(manager,source)
+        row.update(state='complete',message='Storage retry finished; no Telegram files were sent.');save(manager,row);return
+    row.setdefault('representation','storage' if plan.get('upload_outputs') else 'upload')
     row['title']=plan['title'];save(manager,row)
     loyalty=(row.get('delivery',{}).get('mode')=='bot' and row.get('delivery',{}).get('profile')=='eve' and row.get('delivery',{}).get('release_kind')=='loyalty')
     if row.get('delivery',{}).get('mode')=='bot' and not loyalty and not row.get('completion_only') and not pad_source(manager,plan['id']):
@@ -309,6 +339,7 @@ def execute(manager,row,client=None):
     work=manager.directory/'uploads'/row['id'];work.mkdir(parents=True,exist_ok=True,mode=0o700)
     def update(state,message):
         if state=='complete' and row.get('cleanup_warning'):message+=' Source cleanup needs attention: '+row['cleanup_warning']
+        if state=='complete' and row.get('storage_warning'):message+=' Storage conversion needs attention.'
         row.update(state=state,message=message);save(manager,row)
     def export(label):
         output=work/(label+'.json')
@@ -452,6 +483,11 @@ def execute(manager,row,client=None):
             confirmation=conversation.finish()
             record_publication(manager,row,confirmation)
         row['finished_at']=time.time();update('complete','Release published and confirmed by the bot.' if conversation else 'Release uploaded and verified.')
+        if not conversation and not row.get('parent_upload_id'):
+            from app.storage_conversion import after_upload
+            after_upload(manager,plan,row)
+            if row.get('storage_warning'):row['message']+=' Storage preparation needs attention; the verified upload is retained.'
+            save(manager,row)
     except Exception as error:
         if 'Eve rejected the release:' in str(error):row['bot_rejected']=True
         row['speed_mbps']=0
@@ -470,6 +506,7 @@ def forward_existing(manager,row,source,conversation,client,work,export,update):
     from app.mmf_release_prepare import rows,save as save_plan
     plan=next(p for p in rows(manager) if p['id']==row['preparation_id'])
     row['source_upload_id']=source['id'];row['transfer_mode']='forward'
+    row['representation']=source.get('representation','upload')
     row['files']=[{**f,'uploaded':0,'state':'queued'} for f in source['files']]
     row['total']=sum(f['size'] for f in row['files']);row['bytes']=0;row['speed_mbps']=0
     save(manager,row)
@@ -514,6 +551,10 @@ def record_publication(manager,row,confirmation):
     plan['publication']={'confirmed_at':time.time(),'method':'bot_confirmation','upload_id':row['id'],
                          'message_id':confirmation['id'],'keys':list(plan['keys'])}
     save_plan(manager,plan)
+    row['state']='complete';save(manager,row)
+    from app.storage_conversion import after_upload
+    after_upload(manager,plan,row)
+    plan=next(p for p in rows(manager) if p['id']==row['preparation_id'])
     cleanup_published_sources(manager,plan)
     if plan.get('source_cleanup',{}).get('state')=='warning':row['cleanup_warning']=plan['source_cleanup']['message']
 

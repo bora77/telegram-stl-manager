@@ -18,6 +18,11 @@ from tests.test_release_images import damaged_image_zip
 TOPIC='https://t.me/c/123456789/200'
 
 
+def release_path(folder, month):
+    from app.release_rules import existing_release_directory
+    return folder / existing_release_directory(folder, month)
+
+
 class OrganizerApplyTests(unittest.TestCase):
     def test_named_release_stays_put_and_images_use_same_folder(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -54,8 +59,8 @@ class OrganizerApplyTests(unittest.TestCase):
             job=self.job(store)
             self.assertEqual((job['state'],job['files_total'],job['files_done']),('completed',1,1))
             self.assertEqual(cover.read_bytes(),b'existing cover')
-            self.assertFalse((folder/'2026-01'/cover.name).exists())
-            images=list((folder/'2026-01/release_images').iterdir())
+            self.assertFalse((release_path(folder, '2026-01')/cover.name).exists())
+            images=list((release_path(folder, '2026-01') / 'release_images').iterdir())
             self.assertEqual({p.read_bytes() for p in images},{b'first image',b'second image'})
             self.assertTrue(store.history.was_downloaded(100));self.assertFalse(store.history.was_downloaded(101))
 
@@ -80,7 +85,7 @@ class OrganizerApplyTests(unittest.TestCase):
         subprocess.run(['7z','a','-mx0','-v4k',str(folder/'Example 2026-01.7z'),str(image)],stdout=subprocess.DEVNULL,check=True)
         first=folder/'Example 2026-01.7z.001';full=first.read_bytes();first.write_bytes(b'incomplete original')
         if monthly:
-            (folder/'2026-01').mkdir();first=first.rename(folder/'2026-01'/first.name)
+            (release_path(folder, '2026-01')).mkdir();first=first.rename(release_path(folder, '2026-01')/first.name)
         plan=self.preview(store,folder)
         for item in plan['attachments']:
             item.update(topic_url=TOPIC,dc_id=2,document_id=123456+item['source_message_id'])
@@ -114,8 +119,8 @@ class OrganizerApplyTests(unittest.TestCase):
                     self.request_repair(store,job_id);ApplyWorker(store,job_id).execute()
                 job=self.job(store);self.assertEqual((job['state'],job['files_done'],job['files_total'],job['releases_review']),('completed',2,2,0),job['message'])
                 self.assertEqual(client.calls,1);self.assertFalse(first.exists());self.assertFalse(source.exists())
-                target=folder/'2026-01'/first.name;self.assertEqual(target.read_bytes(),full)
-                self.assertEqual(next((folder/'2026-01/release_images').iterdir()).read_bytes(),image.read_bytes())
+                target=release_path(folder, '2026-01')/first.name;self.assertEqual(target.read_bytes(),full)
+                self.assertEqual(next((release_path(folder, '2026-01') / 'release_images').iterdir()).read_bytes(),image.read_bytes())
                 repair=job['groups'][0]['repairs'][0]
                 if not missing:self.assertEqual(Path(repair['backup']['path']).read_bytes(),b'incomplete original')
                 with store.history.connect() as db:
@@ -141,7 +146,7 @@ class OrganizerApplyTests(unittest.TestCase):
                     with patch('app.organizer_apply.Popen'):start_application(store,{'job_id':job_id},resume=True)
                     ApplyWorker(store,job_id).execute()
                 self.assertEqual(client.calls,1);self.assertEqual(self.job(store)['releases_review'],0,self.job(store)['message'])
-                self.assertEqual((folder/'2026-01'/first.name).read_bytes(),full);self.assertFalse(source.exists())
+                self.assertEqual((release_path(folder, '2026-01')/first.name).read_bytes(),full);self.assertFalse(source.exists())
 
     def test_repair_refuses_changed_original_or_wrong_sized_download(self):
         for failure in ('original','download'):
@@ -152,7 +157,7 @@ class OrganizerApplyTests(unittest.TestCase):
                 before=first.read_bytes();self.request_repair(store,job_id)
                 with patch('app.organizer_repair.TelegramCLI',return_value=client):ApplyWorker(store,job_id).execute()
                 self.assertEqual(self.job(store)['releases_review'],1);self.assertEqual(first.read_bytes(),before)
-                self.assertFalse((folder/'2026-01'/first.name).exists())
+                self.assertFalse((release_path(folder, '2026-01')/first.name).exists())
                 self.assertEqual(client.calls,0 if failure=='original' else 1)
 
     def test_repair_rejects_changed_preview_or_ambiguous_source_metadata(self):
@@ -194,7 +199,7 @@ class OrganizerApplyTests(unittest.TestCase):
                 self.assertIn('local: 9; Telegram: 2,000 bytes',job['groups'][0]['error'])
                 self.assertEqual(first.read_bytes(),b'truncated');self.assertEqual(second.read_bytes(),b'complete second part')
                 self.assertFalse((folder/'2026-01').exists())
-                self.assertTrue((folder/'2026-02/Example 2026-02.zip').exists())
+                self.assertTrue((release_path(folder, '2026-02') / 'Example 2026-02.zip').exists())
                 self.assertFalse(store.history.was_downloaded(100));self.assertFalse(store.history.was_downloaded(101))
                 self.assertTrue(store.history.was_downloaded(102))
 
@@ -220,7 +225,7 @@ class OrganizerApplyTests(unittest.TestCase):
             status=Organizer(store).status()['application']
             self.assertEqual([f['state'] for f in status['files']],['needs_review','needs_review','completed'])
             self.assertTrue(status['files'][1]['moved']);self.assertIn('database',status['files'][1]['error'])
-            target=folder/'2026-03/Example 2026-03.zip';inode=target.stat().st_ino
+            target=release_path(folder, '2026-03') / 'Example 2026-03.zip';inode=target.stat().st_ino
             with patch('app.organizer_apply.Popen'):start_application(store,{'job_id':job_id},resume=True)
             from app.release_images import extract_images
             with patch('app.organizer_apply.extract_images',wraps=extract_images) as extraction:
@@ -248,6 +253,9 @@ class OrganizerApplyTests(unittest.TestCase):
                 self.assertEqual(len(list(folder.glob('*.zip'))),2)
 
     def test_part_checks_handle_gaps_and_old_rar_zip_numbering(self):
+        independent={'records':[{'filename':'Release part3.rar'}]}
+        with self.assertRaisesRegex(ValueError,'Incomplete archive set'):check_parts(independent)
+        check_parts(independent,standalone=True)
         for names,valid in [(['Release.7z.001','Release.7z.003'],False),
                             (['Release.7z.002'],False),(['Release.rar','Release.r00','Release.r01'],True),
                             (['Release.r00'],False),(['Release.zip','Release.z01','Release.z02'],True)]:
@@ -266,9 +274,9 @@ class OrganizerApplyTests(unittest.TestCase):
             ApplyWorker(store,job_id).execute()
             self.assertEqual(self.job(store)['state'],'completed',self.job(store)['message'])
             self.assertEqual(self.job(store)['files_done'],2)
-            images=list((folder/'2026-01/release_images').iterdir())
+            images=list((release_path(folder, '2026-01') / 'release_images').iterdir())
             self.assertEqual({p.read_bytes() for p in images},{b'good image',b'recovered image'})
-            target=folder/'2026-01'/damaged.name
+            target=release_path(folder, '2026-01')/damaged.name
             self.assertEqual(target.read_bytes(),original);self.assertFalse(damaged.exists())
             warnings=Organizer(store).status()['application']['warnings']
             self.assertTrue(any('broken.jpg' in w and 'skipped' in w for w in warnings))
@@ -319,9 +327,9 @@ class OrganizerApplyTests(unittest.TestCase):
             self.assertTrue(archive.exists()) # Starting is still separate from executing.
             ApplyWorker(store,job_id).execute()
             self.assertEqual(self.job(store)['state'],'completed')
-            destination=folder/'2026-01'/archive.name
+            destination=release_path(folder, '2026-01')/archive.name
             self.assertEqual(destination.read_bytes(),original);self.assertFalse(archive.exists())
-            images=list((folder/'2026-01/release_images').iterdir())
+            images=list((release_path(folder, '2026-01') / 'release_images').iterdir())
             self.assertEqual({p.read_bytes() for p in images},{b'first image',b'second image'})
             self.assertTrue(all(p.is_file() for p in images));self.assertEqual(len(images),2)
             self.assertTrue((folder/'Loyalty.zip').exists())
@@ -335,7 +343,7 @@ class OrganizerApplyTests(unittest.TestCase):
 
     def test_already_organized_archive_gains_images_and_preserves_download_details(self):
         with tempfile.TemporaryDirectory() as temporary:
-            root=Path(temporary);store,folder=self.setup_store(root);month=folder/'2026-08';month.mkdir()
+            root=Path(temporary);store,folder=self.setup_store(root);month=release_path(folder, '2026-08');month.mkdir()
             archive=month/'Example 2026-08.zip';self.archive(archive)
             original=archive.stat()
             row=store.history.register(source_message_id=100,creator='Example',topic_url=TOPIC,filename=archive.name,bytes_total=archive.stat().st_size,release_month='2026-08')
@@ -364,7 +372,7 @@ class OrganizerApplyTests(unittest.TestCase):
                     result=extract_images(*args,**kwargs);kwargs['warnings'].extend(warnings);return result
                 with patch('app.organizer_apply.extract_images',side_effect=extract):ApplyWorker(store,self.start(store)).execute()
                 self.assertEqual(self.job(store)['releases_review'],0)
-                destination=folder/'2026-01/release_images'
+                destination=release_path(folder, '2026-01') / 'release_images'
                 for image in destination.glob('*'):image.unlink()
                 store=SubscriptionStore(root) # Persistence across processes/jobs.
                 self.preview(store,folder)
@@ -389,7 +397,7 @@ class OrganizerApplyTests(unittest.TestCase):
                 target='app.organizer_apply.deliver' if failure=='images' else 'app.organizer_apply.PinnedFolder.move'
                 with patch(target,side_effect=OSError('test interrupted move')):ApplyWorker(store,job_id).execute()
                 self.assertEqual(self.job(store)['releases_review'],1);self.assertFalse(store.history.was_downloaded(100))
-                records=self.job(store)['groups'][0]['records'];destination=folder/'2026-01/release_images'
+                records=self.job(store)['groups'][0]['records'];destination=release_path(folder, '2026-01') / 'release_images'
                 saved=store.history.image_extraction(TOPIC,records,destination)
                 self.assertEqual(saved is not None,failure=='archives')
                 self.preview(store,folder)
@@ -424,7 +432,7 @@ class OrganizerApplyTests(unittest.TestCase):
                     self.assertEqual('1 image warning(s)' in application['message'],bool(problems))
                     self.assertNotIn('2 image warning(s)',application['message'])
                     self.assertEqual(path.read_bytes(),before)
-                    destination=folder/'2026-01/release_images'
+                    destination=release_path(folder, '2026-01') / 'release_images'
                     saved=store.history.image_extraction(TOPIC,group['records'],destination)
                     self.assertEqual(saved['images'],group['images']);self.assertEqual(saved['warnings'],problems)
                     self.assertEqual(saved['state'],expected)
@@ -438,7 +446,7 @@ class OrganizerApplyTests(unittest.TestCase):
 
     def test_extraction_receipt_requires_the_same_source_parts_sizes_and_destination(self):
         with tempfile.TemporaryDirectory() as temporary:
-            root=Path(temporary);store,folder=self.setup_store(root);destination=folder/'2026-01/release_images'
+            root=Path(temporary);store,folder=self.setup_store(root);destination=release_path(folder, '2026-01') / 'release_images'
             first={'filename':'Example 2026-01.7z.001','size':100};second={'filename':'Example 2026-01.7z.002','size':20}
             history=store.history
             history.record_image_extraction(TOPIC,[first,second],[],destination)
@@ -446,7 +454,7 @@ class OrganizerApplyTests(unittest.TestCase):
             self.assertIsNone(history.image_extraction(TOPIC,[first],destination))
             self.assertIsNone(history.image_extraction(TOPIC,[first,dict(second,size=21)],destination))
             self.assertIsNone(history.image_extraction(TOPIC+'0',[first,second],destination))
-            self.assertIsNone(history.image_extraction(TOPIC,[first,second],folder/'2026-02/release_images'))
+            self.assertIsNone(history.image_extraction(TOPIC,[first,second],release_path(folder, '2026-02') / 'release_images'))
             with self.assertRaises(ValueError):history.image_extraction('https://t.me/c/987654321/200',[first],destination)
 
     def test_legacy_manifests_are_migrated_and_reused(self):
@@ -471,7 +479,7 @@ class OrganizerApplyTests(unittest.TestCase):
                 if changed=='size':source.write_bytes(b'changed')
                 if changed=='same_size':source.write_bytes(b'changed!');os.utime(source,ns=(1,1))
                 if changed=='destination':
-                    (folder/'2026-01').mkdir();(folder/'2026-01'/source.name).write_bytes(b'existing')
+                    (release_path(folder, '2026-01')).mkdir();(release_path(folder, '2026-01')/source.name).write_bytes(b'existing')
                 if changed=='symlink':
                     source.unlink();source.symlink_to(root/'outside')
                 ApplyWorker(store,self.start(store)).execute()
@@ -487,7 +495,7 @@ class OrganizerApplyTests(unittest.TestCase):
             with patch.object(store.history,'import_organized',side_effect=OSError('database unavailable')):
                 ApplyWorker(store,job_id).execute()
             self.assertEqual(self.job(store)['state'],'completed');self.assertGreater(self.job(store)['releases_review'],0);self.assertFalse(store.history.was_downloaded(100))
-            self.assertFalse(source.exists());self.assertTrue((folder/'2026-01'/source.name).exists())
+            self.assertFalse(source.exists());self.assertTrue((release_path(folder, '2026-01')/source.name).exists())
             status=Organizer(store).status()['application']
             self.assertNotIn('groups',status);self.assertNotIn('mount',status)
             self.assertTrue(status['files'][0]['moved']);self.assertFalse(status['files'][0]['recorded'])
@@ -497,7 +505,7 @@ class OrganizerApplyTests(unittest.TestCase):
             self.assertEqual(self.job(store)['state'],'completed');self.assertTrue(store.history.was_downloaded(100))
             status=Organizer(store).status()['application']
             self.assertTrue(status['files'][0]['recorded']);self.assertEqual(status['files'][0]['state'],'completed')
-            self.assertEqual(len(list((folder/'2026-01/release_images').iterdir())),2)
+            self.assertEqual(len(list((release_path(folder, '2026-01') / 'release_images').iterdir())),2)
 
     def test_live_status_tracks_each_file_without_claiming_history_before_commit(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -521,11 +529,11 @@ class OrganizerApplyTests(unittest.TestCase):
             root=Path(temporary);store,folder=self.setup_store(root);image=root/'preview.jpg';image.write_bytes(os.urandom(6000))
             subprocess.run(['7z','a','-mx0','-v4k',str(folder/'Example 2026-07.7z'),str(image)],stdout=subprocess.DEVNULL,check=True)
             parts=sorted(folder.glob('*.7z.*'));self.assertEqual(len(parts),2)
-            (folder/'2026-07').mkdir();parts[1].rename(folder/'2026-07'/parts[1].name)
+            (release_path(folder, '2026-07')).mkdir();parts[1].rename(release_path(folder, '2026-07')/parts[1].name)
             self.preview(store,folder);ApplyWorker(store,self.start(store)).execute()
             self.assertEqual(self.job(store)['state'],'completed')
-            self.assertTrue(all((folder/'2026-07'/p.name).exists() for p in parts))
-            self.assertEqual(list((folder/'2026-07/release_images').iterdir())[0].read_bytes(),image.read_bytes())
+            self.assertTrue(all((release_path(folder, '2026-07')/p.name).exists() for p in parts))
+            self.assertEqual(list((release_path(folder, '2026-07') / 'release_images').iterdir())[0].read_bytes(),image.read_bytes())
             self.assertTrue(store.history.was_downloaded(100));self.assertTrue(store.history.was_downloaded(101))
 
     def test_cancel_preserves_originals_and_can_resume_without_images(self):
@@ -539,14 +547,14 @@ class OrganizerApplyTests(unittest.TestCase):
             self.assertEqual(result['application']['id'],job_id)
             ApplyWorker(store,job_id).execute()
             self.assertEqual(self.job(store)['state'],'completed')
-            self.assertFalse((folder/'2026-01/release_images').exists())
+            self.assertFalse((release_path(folder, '2026-01') / 'release_images').exists())
 
     def test_existing_loose_duplicate_is_removed_only_when_contents_match(self):
         for identical in (True,False):
             with self.subTest(identical=identical), tempfile.TemporaryDirectory() as temporary:
                 store,folder=self.setup_store(Path(temporary))
                 source=folder/'Example 2026-01.zip';source.write_bytes(b'original')
-                target=folder/'2026-01'/source.name;target.parent.mkdir()
+                target=release_path(folder, '2026-01')/source.name;target.parent.mkdir()
                 target.write_bytes(b'original' if identical else b'different'[:8])
                 inode=target.stat().st_ino
                 plan=self.preview(store,folder)
@@ -562,7 +570,7 @@ class OrganizerApplyTests(unittest.TestCase):
     def test_unsafe_destinations_and_conflicts_are_never_applied(self):
         with tempfile.TemporaryDirectory() as temporary:
             root=Path(temporary);store,folder=self.setup_store(root);source=folder/'Example 2026-01.zip';source.write_bytes(b'original')
-            month=folder/'2026-01';month.mkdir();(month/source.name).write_bytes(b'original')
+            month=release_path(folder, '2026-01');month.mkdir();(month/source.name).write_bytes(b'original')
             plan=self.preview(store,folder);groups=ready_groups(plan)
             self.assertEqual(len(groups),1);self.assertEqual(len(groups[0]['records']),1)
             self.assertEqual(groups[0]['records'][0]['action'],'duplicate')
@@ -600,7 +608,7 @@ class OrganizerApplyTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root=Path(temporary);store,folder=self.setup_store(root);source=folder/'Example 2026-01.zip';self.archive(source)
             self.preview(store,folder);job_id=self.start(store,images=False)
-            target=folder/'2026-01'/source.name;target.parent.mkdir();target.write_bytes(source.read_bytes())
+            target=release_path(folder, '2026-01')/source.name;target.parent.mkdir();target.write_bytes(source.read_bytes())
             original=target.read_bytes();inode=target.stat().st_ino
             with patch.object(store.history,'import_organized',side_effect=OSError('test database failure')):
                 ApplyWorker(store,job_id).execute()
@@ -615,7 +623,7 @@ class OrganizerApplyTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root=Path(temporary);store,folder=self.setup_store(root);source=folder/'Example 2026-01.zip';source.write_bytes(b'original')
             self.preview(store,folder);job_id=self.start(store,images=False)
-            target=folder/'2026-01'/source.name;target.parent.mkdir();target.write_bytes(b'conflict')
+            target=release_path(folder, '2026-01')/source.name;target.parent.mkdir();target.write_bytes(b'conflict')
             ApplyWorker(store,job_id).execute()
             self.assertEqual(self.job(store)['state'],'completed');self.assertGreater(self.job(store)['releases_review'],0)
             self.assertEqual(source.read_bytes(),b'original');self.assertEqual(target.read_bytes(),b'conflict')
@@ -645,7 +653,7 @@ class OrganizerApplyTests(unittest.TestCase):
             final=self.job(store)
             self.assertEqual(final['releases_review'],0)
             self.assertEqual(final['files_done'],len(records))
-            self.assertEqual([p.read_bytes() for p in (folder/'2026-01/release_images').iterdir()],[image.read_bytes()])
+            self.assertEqual([p.read_bytes() for p in (release_path(folder, '2026-01') / 'release_images').iterdir()],[image.read_bytes()])
             for r in records:self.assertTrue((folder/r['destination']).is_file())
 
     def legacy_parts_job(self, root):
@@ -664,7 +672,7 @@ class OrganizerApplyTests(unittest.TestCase):
         try:
             record['move_started']=True;pinned.move(record);record['moved']=True
         finally:pinned.close()
-        images_folder=folder/'2026-01/release_images';images_folder.mkdir()
+        images_folder=release_path(folder, '2026-01') / 'release_images';images_folder.mkdir()
         image=images_folder/flat_image_name(parts[0],'gallery/preview.jpg');image.write_bytes(b'original image')
         first['images']=[{'path':image.name,'source_path':'gallery/preview.jpg','size':image.stat().st_size,'sha256':digest(image)}]
         store.history.import_organized(job,first['records'],first['images'],images_folder)
@@ -681,7 +689,7 @@ class OrganizerApplyTests(unittest.TestCase):
     def test_legacy_parts_resume_preserves_counts_images_history_and_cached_work(self):
         with tempfile.TemporaryDirectory() as temp:
             store,folder,job_id,parts,image=self.legacy_parts_job(Path(temp))
-            first_inode=(folder/'2026-01'/parts[0]).stat().st_ino;image_inode=image.stat().st_ino
+            first_inode=(release_path(folder, '2026-01')/parts[0]).stat().st_ino;image_inode=image.stat().st_ino
             with store.history.connect() as db:before=dict(db.execute('SELECT * FROM downloads').fetchone())
             old_job=self.job(store)
             with patch('app.organizer_apply.Popen'):
@@ -715,7 +723,7 @@ class OrganizerApplyTests(unittest.TestCase):
             done=self.job(store)
             self.assertEqual((done['state'],done['files_done'],done['moves_done'],done['releases_done']),('completed',3,3,2))
             self.assertTrue(all(f['recorded'] for f in Organizer(store).status()['application']['files']))
-            self.assertEqual((folder/'2026-01'/parts[0]).stat().st_ino,first_inode)
+            self.assertEqual((release_path(folder, '2026-01')/parts[0]).stat().st_ino,first_inode)
             self.assertEqual(image.stat().st_ino,image_inode)
             self.assertEqual(len(list(image.parent.iterdir())),1)
             with store.history.connect() as db:
@@ -727,7 +735,7 @@ class OrganizerApplyTests(unittest.TestCase):
         for change in ('missing','changed'):
             with self.subTest(change=change),tempfile.TemporaryDirectory() as temp:
                 store,folder,job_id,parts,image=self.legacy_parts_job(Path(temp))
-                first=folder/'2026-01'/parts[0]
+                first=release_path(folder, '2026-01')/parts[0]
                 if change=='missing':first.unlink()
                 else:first.write_bytes(b'changed')
                 with patch('app.organizer_apply.Popen'):
@@ -735,7 +743,7 @@ class OrganizerApplyTests(unittest.TestCase):
                 with patch('app.organizer_apply.extract_images') as extraction:ApplyWorker(store,job_id).execute()
                 extraction.assert_not_called()
                 self.assertEqual(self.job(store)['state'],'completed');self.assertGreater(self.job(store)['releases_review'],0)
-                self.assertTrue((folder/parts[1]).is_file());self.assertFalse((folder/'2026-01'/parts[1]).exists())
+                self.assertTrue((folder/parts[1]).is_file());self.assertFalse((release_path(folder, '2026-01')/parts[1]).exists())
                 with store.history.connect() as db:self.assertEqual(db.execute('SELECT COUNT(*) FROM downloads').fetchone()[0],2)
 
     def test_fresh_preview_groups_underscore_parts_and_selects_one_competing_upload(self):

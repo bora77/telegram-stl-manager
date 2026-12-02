@@ -140,7 +140,7 @@ allows only Configuration until setup is complete:
    letter. Use Network share and the UNC path for NAS storage. Enter credentials
    locally in Configuration. Do not assume a particular server, username or
    mount point. For Docker, follow its host-mount procedure instead.
-4. Follow the four setup steps: Telegram & artists → Download location →
+4. Follow the four setup steps: Telegram & artists → Storage settings →
    Preferences → Review & finish. Click Save and review in Preferences, then
    Finish first-time configuration on the final page. Resolve every missing
    or unsaved setting listed there using its link back to the relevant step.
@@ -158,6 +158,12 @@ update, troubleshooting or uninstall.
 
 Organize folders is Beta. Verify the page loads using fixtures only; do not Apply
 changes to existing user archives as an installation test.
+Its optional **Create missing collages** checkbox (Apply or Resume, default off)
+saves square collage sets using the same Auto-fill grouping as the editor:
+multi-image models get dedicated collages; single-image models share overviews,
+up to nine images each. Existing collages and manual drafts are preserved. Missing images and
+collage errors are reported separately; Resume retries failures without repeating
+completed archive work. Do not enable or run it against user files as a setup test.
 
 **All Beta features are for testers only: they are incomplete and buggy, and should not be relied on for regular use.**
 
@@ -422,6 +428,53 @@ with others requires redistribution permission or another lawful basis; “free�
 The notice covers lawful use, unauthorized sharing of copyrighted material,
 possible file loss or damage, independent backups, acceptance of the free-of-charge
 software "AS IS" without warranties, and liability limits subject to applicable law. See `USAGE-NOTICE.md` for the full text.
+
+### Target mesh file format
+
+For **Storage settings → Target mesh file format**, default Off. The optional modes
+are geometry-preserving STL → DRC, quantized 24/20-bit STL → DRC, and DRC → STL.
+Telegram conversion runs after extracting images from a complete archive set,
+before final delivery. MMF/Gumroad Make release keeps original mesh formats;
+storage conversion follows verified channel-only upload or successful bot
+publication. Keep upload receipts separate from stored outputs. Stored archives
+use `[DRC]`/`[STL]` suffixes. Verify/commit new files before removing old archive
+copies; retain originals on failure. Retry storage only sends no Telegram files.
+Direct re-upload uses the stored version; bot release reuses verified Telegram
+messages when available. Preserve normal post-publication source cleanup.
+Existing files are converted only through explicit organizer Apply. Preview is
+read-only and captures storage settings; require a fresh preview after changing
+the target. Apply verifies and records stored copies before removing originals.
+Keep original attachment identities; recognize converted copies on later previews.
+Resume uses the saved journal and settings, including post-commit interruptions.
+MMF/Gumroad release-managed archives retain their release workflow so organizer
+conversion cannot invalidate upload receipts. Test Apply only on fixtures unless
+the user authorizes changing real folders.
+Explain that precision
+and saving figures are estimates, not per-file geometry checks. Conversion shows
+progress and actual mesh-file sizes. Retain/report attribute-bearing STLs,
+collisions, failures and non-smaller DRC outputs; leave nested archives unchanged.
+Decoding regenerates normals/headers; it is not byte-identical STL restoration.
+No AI, NumPy, MeshLab or slicer is required in the installed app.
+Apply the same precision choice to STL, triangular OBJ and simple single-mesh
+3MF. Keep complex 3MF projects, transforms, materials and extensions unchanged.
+Retain unsupported OBJ features and unsafe/missing material references. Preserve
+geometry also retains text coordinates that need more than float32 precision.
+DRC → STL restores a printable mesh, not an OBJ material setup or 3MF project.
+The target format and Draco precision have separate controls. Off/Keep original
+disables conversion; Preserve geometry overrides support rules for all files.
+Quantized modes use 15 bits for explicitly unsupported names/folders, and the
+selected precision for supported/unknown files. Prefer filename then nearest
+folder labels; otherwise perform the bounded raft heuristic. No raft is not
+proof of unsupported status. Persist classification reasons and effective bits.
+Existing DRC stays unchanged for a Draco target; no automatic recompression.
+
+Packaged Windows/WSL and Docker include pinned official Draco tools and their
+license. No extra end-user dependency installation is needed. A source build
+uses `python3 tools/build-draco.py` with CMake and a C++ compiler/static libraries,
+creating `.tools/draco` after source checksum verification. For runtime packaging,
+`CMAKE` can point at a non-PATH CMake executable. Docker compiles for the target
+architecture. Updates include the codec; uninstall never removes destination files.
+Keep these instructions synchronized with INSTALL.md and README.md.
 
 ### Optional STL cleaning during Make release
 

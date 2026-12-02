@@ -24,7 +24,7 @@ RETRYABLE = ('failed', 'stopped', 'interrupted')
 
 
 def has_skipped_releases(job):
-    return bool(job and job.get('state') == 'completed' and job.get('releases_review', 0))
+    return bool(job and job.get('state') == 'completed' and (job.get('releases_review', 0) or job.get('collage_failed',0)))
 
 
 def identity(info):
@@ -61,11 +61,18 @@ def application_status(store):
             else:job.update(state='interrupted', message='Organization interrupted. Resume to finish this saved plan.')
     # Publish only the per-file outcome needed by the live table. The recovery
     # identities and extraction manifests remain in the private journal.
-    result = {k: v for k, v in job.items() if k not in ('groups', 'mount')}
+    result = {k: v for k, v in job.items() if k not in ('groups', 'mount','collage_results')}
     result['repair_files']=[{'filename':r['item']['filename'],'bytes_total':r['item']['bytes_total'],
                              'local_bytes':r['original']['identity']['size'] if r['original'] else None} for r in candidates(job,plan)]
     result['warnings']=[group['key']+' · '+warning for group in job.get('groups',[]) for warning in group.get('image_warnings',[])]
     result['warnings'] += [group['key']+' · '+group['error'] for group in job.get('groups',[]) if group.get('error')]
+    result['warnings'] += job.get('collage_warnings',[])
+    result['warnings'] += [group['key']+' · '+r['name']+': '+r['reason'] for group in job.get('groups',[]) for r in group.get('storage',{}).get('receipt',{}).get('conversion',{}).get('skipped',[])]
+    stored=[g['storage'] for g in job.get('groups',[]) if g.get('storage',{}).get('state')=='complete']
+    result['storage_summary']={'converted':sum(len(s['receipt']['conversion']['converted']) for s in stored),
+                               'kept':sum(len(s['receipt']['conversion']['skipped']) for s in stored),
+                               'before':sum(i['size'] for s in stored for i in s['inputs']),
+                               'after':sum(o['size'] for s in stored for o in s['receipt']['outputs'])}
     result['files'] = []
     for group in job.get('groups', []):
         current = group['key'] == job.get('current_release')
@@ -79,11 +86,12 @@ def application_status(store):
                     state = job.get('phase', 'preparing')
                 elif job['state'] in RETRYABLE:
                     state = 'paused'
-            result['files'].append({'source': record['source'], 'destination': record['destination'],
+            result['files'].append({'source': record['source'], 'destination': record.get('storage_destination',record['destination']),
                                     'moved': bool(record.get('moved')), 'recorded': recorded, 'state': state,
                                     'image_status':group.get('image_status'), 'image_count':len(group.get('images') or []),
                                     'image_group':group['key'], 'image_group_parts':len(group['records']),
                                     'images_extracted_at':group.get('images_extracted_at'),
+                                    'storage_mode':job.get('storage_mode','off'),'storage_state':group.get('storage',{}).get('state'),
                                     'error': group.get('error', '')})
     if job.get('plan_id') and plan.get('id')!=job['plan_id']:
         # An older saved job may be resumed after a newer preview was made.
@@ -188,7 +196,7 @@ class PinnedFolder:
             raise ValueError('Moved file metadata changed; review required.')
 
 
-def ready_groups(plan):
+def ready_groups(plan,create_collages=False):
     from app.organizer_versions import choices
     versions=choices(plan)
     attachments = {a['source_message_id']: a for a in plan.get('attachments', []) if 'source_message_id' in a}
@@ -196,6 +204,7 @@ def ready_groups(plan):
     duplicate_targets={r['destination'] for r in plan.get('files',[])
                        if r.get('action')=='duplicate' and r.get('telegram_status')=='matched' and r.get('month')}
     for original in plan.get('files', []):
+        if original.get('storage_managed'):continue
         if is_image_attachment(original):continue
         if (original.get('month') or '')+'/'+volume_key(original['filename'])[0] in versions:continue
         if original.get('action') not in ('move', 'keep', 'duplicate') or original.get('telegram_status') != 'matched' or not original.get('month'):
@@ -222,6 +231,8 @@ def ready_groups(plan):
         indexes = [volume_key(record['filename'])[1] for record in group['records']]
         if len(set(indexes)) != len(indexes):raise ValueError('Plan contains competing archive parts; review required.')
     groups.update(versions)
+    from app.organizer_storage import stored_groups
+    groups.update(stored_groups(plan,include_complete=create_collages))
     result = [groups[key] for key in sorted(groups)]
     set_part_requirements(result, plan)
     return result
@@ -230,6 +241,7 @@ def ready_groups(plan):
 def set_part_requirements(groups, plan):
     """Retain the preview's complete volume metadata, including rejected parts."""
     for group in groups:
+        if group.get('storage_only'):continue
         key=group['key'].split('/',1)[1]
         related=group['version']['items'] if group.get('version') else [a for a in plan.get('attachments',[]) if volume_key(a['filename'])[0]==key]
         if not any(volume_key(a['filename'])[1] for a in related):continue
@@ -239,7 +251,8 @@ def set_part_requirements(groups, plan):
             'local_sizes':sorted({f['size'] for f in plan.get('files',[]) if f['filename']==name})} for name in names]
 
 
-def check_parts(group):
+def check_parts(group, *, standalone=False):
+    if standalone and len(group['records'])==1:return
     names={r['filename'] for r in group['records']}
     for part in group.get('part_requirements',[]):
         if part['filename'] in names:continue
@@ -265,7 +278,11 @@ def regroup_saved_volumes(job):
     buckets = {}
     changed = False
     for index, group in enumerate(job['groups']):
-        keys = {record['month'] + '/' + volume_key(record['filename'])[0] for record in group['records']}
+        if not group.get('release_directory'):
+            directories={str(PurePosixPath(r['destination']).parent) for r in group['records']}
+            if len(directories)!=1:raise ValueError('Saved archive parts have inconsistent destination folders. Run a fresh preview.')
+            group['release_directory']=directories.pop();changed=True
+        keys = {group['key']} if group.get('storage_only') or group.get('storage',{}).get('committed') else {record['month'] + '/' + volume_key(record['filename'])[0] for record in group['records']}
         if len(keys) != 1:raise ValueError('Saved release has inconsistent archive parts; review required.')
         key = keys.pop()
         buckets.setdefault(key, []).append((index, group))
@@ -290,7 +307,7 @@ def regroup_saved_volumes(job):
             index, pending = next(((i, g) for i, g in sources if g['state'] != 'completed'), sources[0])
             group = {'key': key, 'month': records[0]['month'], 'records': records,
                      'state': 'completed' if all(r['recorded'] for r in records) else 'pending',
-                     'work_index': pending.get('work_index', index)}
+                     'release_directory':pending['release_directory'],'work_index': pending.get('work_index', index)}
         groups.append(group)
     job['groups'] = groups
     job['releases_total'] = len(groups)
@@ -319,6 +336,11 @@ def revalidate_reconnected_mount(job):
     try:
         for group in job['groups']:
             if group['state']=='completed':continue
+            if group.get('storage',{}).get('committed'):
+                for output in group['storage']['receipt']['outputs']:
+                    path=Path(output['destination']);relative=str(path.relative_to(pinned.path));actual=pinned.info(relative)
+                    if not actual or actual['size']!=output['size'] or digest(path)!=output['sha256']:raise ValueError('Stored archive changed during reconnect; originals retained.')
+                continue
             if group.get('version'):
                 raise ValueError('The share reconnected during archive version replacement. Run a fresh preview before retrying.')
             for record in group['records']:
@@ -343,6 +365,7 @@ def revalidate_reconnected_mount(job):
 
 def start_application(store, payload, resume=False, repair=False):
     from app.folder_organizer import Organizer, ACTIVE
+    if 'create_collages' in payload and type(payload['create_collages']) is not bool:raise ValueError('Choose whether to create missing collages.')
     with (store.root / 'data/operation.lock').open('a') as operation:
         fcntl.flock(operation, fcntl.LOCK_EX)
         organizer = Organizer(store)
@@ -371,6 +394,7 @@ def start_application(store, payload, resume=False, repair=False):
                 if group['state']=='needs_review':group['state']='pending'
                 group.pop('error',None)
             job.update(files_review=0,releases_review=0)
+            if 'create_collages' in payload:job['create_collages']=payload['create_collages']
         else:
             if previous and previous['state'] in RETRYABLE:
                 raise FileExistsError('Resume the unfinished organization before applying another plan.')
@@ -378,10 +402,11 @@ def start_application(store, payload, resume=False, repair=False):
                 raise ValueError('Run a fresh preview and apply that completed plan.')
             if type(payload.get('extract_images')) is not bool:raise ValueError('Choose whether to extract images.')
             if store.config()['download_directory'] != plan['base']:raise ValueError('Download folder changed. Preview again.')
+            if plan.get('storage_mode','off')!=store.config().get('release_draco_mode','off'):raise ValueError('Target mesh format changed. Run a fresh preview before applying.')
             catalog = json.loads((store.root / 'data/creators.json').read_text())['creators']
             if not any(c['topic_url'] == plan['topic_url'] and c['within_approved_group'] for c in catalog):
                 raise ValueError('Artist is outside the approved Table of Contents.')
-            groups = ready_groups(plan)
+            groups = ready_groups(plan,create_collages=payload.get('create_collages',False))
             if not groups:raise ValueError('No matched files with monthly destinations are ready to apply.')
             pinned = PinnedFolder(plan['base'], plan['creator_folder'])
             try:mounted = list(pinned.mount)
@@ -394,6 +419,9 @@ def start_application(store, payload, resume=False, repair=False):
                        releases_total=len(groups), releases_done=0, releases_review=0, files_total=sum(len(g['records']) for g in groups), files_done=0, files_review=0,
                        moves_total=sum(r['action'] in ('move','duplicate') for g in groups for r in g['records']), moves_done=0,
                        skipped_files=len(plan['files'])-sum(len(g['records']) for g in groups))
+            job['storage_mode']=plan.get('storage_mode','off');job['storage_config']=plan.get('storage_config',{})
+            job['create_collages']=payload.get('create_collages',False)
+        if not job.get('create_collages'):job.update(collage_failed=0,collage_warnings=[])
         job.update(state='starting', message='Preparing the saved organization plan.', heartbeat=time.time())
         store.atomic_write(path, job)
         (store.root / 'data/organizer-stop').unlink(missing_ok=True)
@@ -449,7 +477,10 @@ class ApplyWorker:
             if locations is None:locations=[(r,pinned.path/pinned.locate(r)) for r in group['records']]
             locations.sort(key=lambda pair:volume_key(pair[0]['filename'])[1])
             first=locations[0][1]
-            if volume_key(first.name)[1]>1:raise ValueError('First archive part is missing; release left in place.')
+            if volume_key(first.name)[1]>1:
+                from app.release_images import standalone_rar
+                if not (len(locations)==1 and first.suffix.lower()=='.rar' and standalone_rar(first,work,self.stopped)):
+                    raise ValueError('First archive part is missing; release left in place.')
             if len({p.parent for _,p in locations})>1:
                 # Only sets split between directories need local input copies.
                 inputs=work/'inputs'
@@ -504,6 +535,8 @@ class ApplyWorker:
         try:
             self.check()
             pinned=PinnedFolder(self.job['base'],self.job['creator_folder'])
+            from app.organizer_collages import coverage
+            coverage(self.job);self.save()
             self.work.mkdir(parents=True,exist_ok=True,mode=0o700)
             self.job.update(files_review=0,releases_review=0)
             for index,group in enumerate(self.job['groups']):
@@ -512,10 +545,17 @@ class ApplyWorker:
                 group['state']='pending'
                 def waiting():self.progress('waiting','Waiting for download of '+self.job['creator']+' · '+group['month'],current_release=group['key'])
                 try:
-                    with release_lock(self.store.root,self.job['base'],self.job['creator_folder'],group['month'],self.stopped,waiting):
+                    with release_lock(self.store.root,self.job['base'],self.job['creator_folder'],group.get('release_directory',group['month']),self.stopped,waiting):
                         self.save(state='running',phase='preparing',message='Organizing '+group['key'],current_release=group['key'],progress_done=0,progress_total=None)
                         work=self.work/str(group.get('work_index',index));work.mkdir(exist_ok=True)
-                        if group.get('version'):
+                        if group.get('storage',{}).get('committed'):
+                            images=group.get('images')
+                        elif group.get('storage_only'):
+                            if group.get('storage_error'):raise ValueError(group['storage_error'])
+                            for record in group['records']:pinned.locate(record)
+                            images=self.images(group,pinned,work)
+                            if images is not None:self.store.history.record_image_extraction(self.job['topic_url'],group['storage_origins'],images,pinned.path/group.get('release_directory',group['month'])/'release_images',warnings=group.get('image_warnings',[]))
+                        elif group.get('version'):
                             from app.organizer_versions import apply
                             images=apply(self,group,pinned,work)
                         else:
@@ -526,7 +566,12 @@ class ApplyWorker:
                             if group.get('repairs'):
                                 from app.organizer_repair import run
                                 run(self,group,pinned)
-                            check_parts(group)
+                            from app.release_images import standalone_rar
+                            record=group['records'][0]
+                            independent=(len(group['records'])==1 and record['filename'].lower().endswith('.rar')
+                                         and volume_key(record['filename'])[1]>0
+                                         and standalone_rar(pinned.path/pinned.locate(record),work,self.stopped))
+                            check_parts(group,standalone=independent)
                             group.pop('error',None)
                             images=self.images(group,pinned,work)
                             for record in group['records']:
@@ -540,10 +585,13 @@ class ApplyWorker:
                                     if record['action'] in ('move','duplicate'):self.job['moves_done']+=1
                                 self.save()
                         self.check()
-                        for record in group['records']:
-                            if pinned.info(record['destination'])!=pinned.destination_identity(record):raise ValueError('Organized file changed before history recording.')
-                        self.progress('recording','Recording completed files in download history',self.job['files_done'],self.job['files_total'],'files')
-                        self.store.history.import_organized(self.job,group['records'],images,pinned.path/group.get('release_directory',group['month'])/'release_images',image_warnings=group.get('image_warnings',[]))
+                        if not group.get('storage',{}).get('committed'):
+                            for record in group['records']:
+                                if pinned.info(record['destination'])!=pinned.destination_identity(record):raise ValueError('Organized file changed before history recording.')
+                            self.progress('recording','Recording completed files in download history',self.job['files_done'],self.job['files_total'],'files')
+                            if not group.get('storage_only'):self.store.history.import_organized(self.job,group['records'],images,pinned.path/group.get('release_directory',group['month'])/'release_images',image_warnings=group.get('image_warnings',[]))
+                        from app.organizer_storage import apply as store_group
+                        store_group(self,group,pinned,work,images)
                         group['state']='completed'
                         self.job['releases_done']+=1
                         self.job['files_done']+=sum(not record.get('recorded') for record in group['records'])
@@ -567,11 +615,17 @@ class ApplyWorker:
                     self.job['releases_review']+=1
                     self.job['files_review']+=sum(not r.get('recorded') for r in group['records'])
                     self.save()
+                from app.organizer_collages import generate_ready
+                generate_ready(self)
+            from app.organizer_collages import generate_ready
+            generate_ready(self)
             warning_count=sum(len(g.get('image_warnings',[])) for g in self.job['groups'])
             message='Organization complete. Successfully organized files are recorded as downloaded.'
             if self.job['releases_review']:
                 message+=f" {self.job['releases_review']} release(s) need review ({self.job['files_review']} files). Fix the reported issues, then retry skipped releases or run a new preview."
-            if warning_count:message+=' '+str(warning_count)+' image warning(s); recoverable images were kept and original archives remain intact.'
+            if warning_count:message+=' '+str(warning_count)+' image warning(s); recoverable images were kept'+(' and original archives remain intact.' if self.job.get('storage_mode','off')=='off' else '. Verified storage conversion was applied where possible.')
+            if self.job.get('create_collages'):
+                summary=self.job.get('collage_summary',{});message+=f" Collages: {summary.get('created',0)} created, {summary.get('existing',0)} existing kept, {summary.get('no_images',0)} without images, {summary.get('draft',0)} manual drafts kept, {summary.get('failed',0)} need retry."
             self.save(state='completed',phase='completed',message=message,finished_at=datetime.now(timezone.utc).isoformat(),progress_done=self.job['files_done'],progress_total=self.job['files_total'],progress_unit='files')
             if not self.job['releases_review'] and self.work.exists():shutil.rmtree(self.work,ignore_errors=True)
         except Exception as error:

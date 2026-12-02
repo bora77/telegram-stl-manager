@@ -8,6 +8,18 @@ from app.subscription_store import SubscriptionStore
 from app.download_history import DownloadHistory
 
 class StoreTests(unittest.TestCase):
+    def test_draco_mode_is_opt_in_validated_and_persisted(self):
+        from unittest.mock import patch
+        current=self.store.config();self.assertEqual(current['release_draco_mode'],'off')
+        for mode in ('geometry','q24','q20','decode','off'):
+            with patch('app.draco_conversion.policy') as codec:
+                result=self.store.save_config({'revision':current['revision'],'download_directory':str(self.root),'release_draco_mode':mode})
+                self.assertEqual(self.store.config()['release_draco_mode'],mode)
+                if mode!='off':codec.assert_called_once_with(mode,self.root)
+                current=result
+        for mode in ('on',20,True,None):
+            with self.assertRaises(ValueError):self.store.save_config({'revision':current['revision'],'download_directory':str(self.root),'release_draco_mode':mode})
+
     def test_separate_mmf_check_interval(self):
         current=self.store.config()
         result=self.store.save_config({'revision':current['revision'],'download_directory':str(self.root),'availability_interval_hours':8,'mmf_availability_interval_hours':2})

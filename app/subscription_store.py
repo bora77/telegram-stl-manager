@@ -40,6 +40,7 @@ class SubscriptionStore:
         data.setdefault('mmf_availability_interval_hours',4)
         data.setdefault('release_compression_level',7)
         data.setdefault('release_compression_threads',0)
+        data.setdefault('release_draco_mode','off')
         data.setdefault('release_metadata_privacy',True)
         data.setdefault('release_volume_mib',4000)
         data.setdefault('release_stl_cleaner','off')
@@ -114,6 +115,10 @@ class SubscriptionStore:
                 from app.stl_cleaner import cotton_executable
                 cotton_executable(self.root,cotton_level,cotton_directory)
             compression=payload.get('release_compression_level',current['release_compression_level'])
+            draco=payload.get('release_draco_mode',current['release_draco_mode'])
+            from app.draco_conversion import MODES,policy
+            if draco not in MODES:raise ValueError('Choose a supported Draco conversion mode.')
+            if draco!='off':policy(draco,self.root)
             threads=payload.get('release_compression_threads',current['release_compression_threads'])
             privacy=payload.get('release_metadata_privacy',current['release_metadata_privacy'])
             if type(privacy) is not bool:raise ValueError('Choose whether timestamp privacy is enabled.')
@@ -126,6 +131,7 @@ class SubscriptionStore:
             adaptive=payload.get('adaptive_downloads',current['adaptive_downloads'])
             if type(adaptive) is not bool:raise ValueError('Choose whether adaptive parallel downloads are enabled.')
             data={'revision':current['revision']+1,'download_storage':storage,'mmf_beta_enabled':mmf_beta,'gumroad_beta_enabled':gumroad_beta,'gumroad_availability_interval_hours':gumroad_interval,'release_pad_destination':release_pad,'download_directory':str(directory),'download_servers':servers,'server_check_frequency':frequency,'server_speed_threshold_mbps':threshold,'download_bandwidth_target_mbps':target,'adaptive_downloads':adaptive,'availability_interval_hours':interval,'mmf_availability_interval_hours':mmf_interval,'release_compression_level':compression,'release_compression_threads':threads,'release_metadata_privacy':privacy,'release_volume_mib':volume,'release_stl_cleaner':cleaner,'release_cotton_level':cotton_level,'release_cotton_directory':cotton_directory}
+            data['release_draco_mode']=draco
             self.atomic_write(self.config_path,data)
             return data
 

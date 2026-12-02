@@ -160,6 +160,11 @@ local application data and are excluded from the public distribution.
   archives against Telegram filenames and exact sizes, and review proposed
   monthly destinations. The separate **Apply** action moves matched files,
   optionally extracts images, and records them as already downloaded.
+  Enable **Create missing collages** on Apply or Resume to use the editor’s
+  Auto-fill grouping: models/sets with multiple useful pictures get their own
+  square collages; single-image models share overview collages. Each collage
+  uses up to nine images. Existing collages and manual drafts are preserved. Missing images or
+  collage failures are reported separately without undoing organization.
   Existing standalone images and collages are left in place and excluded from
   organizer previews and Apply actions.
   When an archive was uploaded in different versions, the organizer prefers the
@@ -589,8 +594,83 @@ Set these under **Configuration → Release packaging**:
 | PDF and image timestamp privacy | On | Remove known embedded dates from staged PDF, JPEG, PNG and WebP files. |
 | STL cleaner | Off | Optionally process models before packaging. |
 
+**Configuration → Storage settings → Target mesh file format** uses one precision
+setting for STL, triangular OBJ and simple mesh-only 3MF. Telegram downloads
+convert complete archives after image extraction and before the final save.
+MMF/Gumroad Make release preserves the input mesh formats for uploading. Storage
+conversion runs after a verified channel-only upload, or after successful bot
+publication for a bot workflow.
+Choose **Preserve geometry** (no coordinate quantization, sequential encoding),
+**24-bit precision**, **20-bit precision**, or **DRC → STL**. Stored converted
+archives have a `[DRC]` or `[STL]` suffix and use the configured 7-Zip compression
+and part size. Existing stored files are changed only by an explicit organizer
+Apply action. MMF/Gumroad source downloads are cleaned up
+only after confirmed publication.
+
+**Organize folders** uses the Storage settings captured by a fresh Preview.
+Preview remains read-only. Apply organizes matched archives, optionally extracts
+images, then converts and verifies the stored copies before removing unchanged
+originals. It records source attachment identities separately from stored files,
+so later previews recognize the results. Already stored Draco archives can be
+decoded by choosing STL and explicitly applying a new preview. Stop/Resume uses
+the saved journal, including interruptions after history was committed. Unknown
+or mismatched archives remain for review. MMF/Gumroad release-managed archives
+keep their release workflow, preventing organizer conversion from invalidating
+pending upload receipts.
+
+Uploaded-file receipts remain separate from stored-file receipts. Bot release
+can reuse the verified Telegram upload even after the local archive changes.
+An explicit local re-upload uses the stored representation, explained in its
+dialog. Original uploaded archive copies are removed from storage only after the
+converted files are verified and recorded. A conversion or NAS failure preserves
+the successful upload and original archive; use **Retry storage only** without
+sending Telegram files again. Storage preparation has its own progress and Stop
+control. Telegram Stop/Resume retains staged originals until the full archive
+set is safely saved and registered.
+
+The quantized choices make very small coordinate changes at typical miniature
+scales. For a 150 mm model, approximate grid spacing is 0.000009 mm at 24 bits or
+0.000143 mm at 20 bits. These are precision estimates, not measured per-file
+deviations or a guarantee of identical slices. One test model's final 7-Zip size
+fell by about 68% with geometry preservation, 80% at 24 bits and 85% at 20 bits;
+savings vary. Expensive round-trip, surface and slicer comparisons are not run
+during packaging. The result records actual **mesh-file** sizes, not a second
+trial compression of the original release.
+
+DRC files need decoding for slicers that require STL. Decoding regenerates STL
+normals and headers; geometry preservation is not byte-for-byte STL preservation.
+STLs with attribute/colour bytes, filename collisions, failed conversions and
+STLs whose DRC would be larger are retained and reported. Nested archives stay
+unchanged and are listed in the conversion report. Images and other files keep
+their names. Queued jobs retain their selected conversion mode.
+The format selector separates **Keep original**, **Draco** and **STL (decode
+DRC)**. Existing DRC files remain untouched when Draco is the target; higher
+precision cannot recover detail lost earlier. **Preserve geometry** overrides
+support classification for every file. In quantized modes, explicitly unsupported
+files use **15 bits**, while supported and unknown files use the selected
+20/24-bit precision. Filenames take precedence, followed by the nearest labelled
+folder. Negative labels such as Unsupported/No supports are recognized separately.
+Without labels, a bounded, quick raft-and-pillars inspection may flag likely
+supports. Absence of a raft or an inconclusive scan remains Unknown. The report
+records each converted file's classification reason and actual selected precision.
+OBJ normals and UVs are stored without attribute quantization, and supported
+material/object metadata is retained with the original companion files. Unsafe
+or missing material references, unsupported OBJ features and non-triangular
+faces are retained unchanged. Preserve geometry also retains text meshes whose
+coordinates require more precision than Draco's float32 input representation.
+Only a single millimetre 3MF mesh with one untransformed build item is converted;
+assemblies, materials, extensions, print settings and additional project resources
+are retained unchanged. DRC → STL produces a printable mesh, not a reconstruction
+of an OBJ material setup or a 3MF project.
+
+The official Google Draco encoder/decoder and license are bundled with installed
+runtimes. No AI, NumPy, MeshLab or slicer is required. Source builders use
+`python3 tools/build-draco.py` with CMake and a C++ compiler; the build verifies
+a pinned source checksum. Docker builds the codec for the selected architecture.
+
 Running jobs retain their settings. Preparation shows its current stage, with
 file and byte progress during input verification, compression and archive checks.
+
 Generated release archives omit member timestamps; original downloads are not
 rewritten.
 
@@ -727,7 +807,7 @@ The Windows package installs a dedicated WSL environment. Double-click
 `Install-Windows.cmd` and follow the visible administrator/restart prompts. No manual WSL
 configuration is required.
 
-First-time configuration has four steps: **Telegram & artists → Download location
+First-time configuration has four steps: **Telegram & artists → Storage settings
 → Preferences → Review & finish**. Save the preferences and finish the final
 review to unlock the other pages. Missing or unsaved settings are shown with
 links to the relevant step.

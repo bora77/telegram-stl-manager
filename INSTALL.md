@@ -43,7 +43,7 @@ show its tab and account settings. Hidden MMF features do not run automatic
 availability checks. Existing MMF sessions and history are retained.
 
 On a fresh installation, only **Configuration** is accessible. Follow its four
-steps: **Telegram & artists → Download location → Preferences → Review & finish**.
+steps: **Telegram & artists → Storage settings → Preferences → Review & finish**.
 Connect Telegram, import your Table of Contents and choose a writable folder.
 Review Preferences and click **Save and review**, then **Finish first-time
 configuration**. The final page lists missing or unsaved settings with links
@@ -911,6 +911,14 @@ See [CATALOG.md](CATALOG.md) for the application workflow and implementation not
 
 ## Local collage Auto-fill
 
+Organize folders also offers **Create missing collages** on Apply and Resume
+(off by default). It uses the editor’s Auto-fill grouping: multi-image models
+get dedicated square collages and single-image models share overview collages,
+with up to nine images each. Existing collages and manual drafts are preserved.
+Enable image extraction too when the release has no extracted images yet.
+Missing images are reported; failed collage creation can be retried with Resume
+without repeating successful archive work. Generated collages remain editable.
+
 In the collage editor, **Auto-fill** analyzes images from the selected archive
 filter (or the whole release) and creates collage cards. Multi-image model/sets
 get dedicated collages with a featured lead image; single-image models share
@@ -1179,6 +1187,59 @@ with others requires redistribution permission or another lawful basis; “free�
 The notice covers lawful use, unauthorized sharing of copyrighted material,
 possible file loss or damage, independent backups, acceptance of the free-of-charge
 software "AS IS" without warranties, and liability limits subject to applicable law. See `USAGE-NOTICE.md` for the full text.
+
+### Target mesh file format
+
+In **Configuration → Storage settings → Target mesh file format**,
+choose Off (default), STL → DRC with geometry preservation, 24-bit or 20-bit
+precision, or DRC → STL. Telegram converts complete downloaded archive sets
+after image extraction and before their final save. MMF/Gumroad upload archives
+keep the input mesh formats; their stored copies are converted after a verified
+channel-only upload, or after publication in a bot workflow. Storage archives
+use a `[DRC]`/`[STL]` suffix. Existing files are not converted retroactively.
+Uploaded and stored checksums are tracked separately. Bot forwarding reuses the
+verified upload; an explicit local re-upload sends the stored version, as shown
+in its dialog. Conversion failure retains the original and the successful upload.
+Use Retry storage only to retry without sending files again, or Stop storage to
+cancel that processing. MMF/Gumroad source cleanup still waits for publication.
+Progress shows file counts/current file and elapsed time. The saved report shows
+actual mesh-file sizes and any retained files. For existing matched archives,
+Organize folders uses the settings captured by Preview; Preview never converts.
+Apply can convert even an already structured/recorded archive. New copies are
+verified and recorded before originals are removed. A later preview recognizes
+stored copies; changing the target to STL allows an explicit decode Apply.
+Resume keeps the saved conversion mode and journal. MMF/Gumroad-managed release
+archives keep their release workflow to protect upload receipts. Run a fresh
+preview after changing the target format.
+
+No expensive per-file comparison is run. Precision and saving figures in
+settings are illustrative estimates.
+STL attributes/colour, collisions, failed conversions and non-smaller DRC outputs
+retain the original mesh; nested archives are reported and left unchanged.
+DRC must be decoded for STL-only slicers. Decoding regenerates STL normals and
+headers, so geometry preservation is not byte-for-byte file preservation.
+The same mode applies to STL, triangular OBJ and simple mesh-only 3MF. OBJ
+companion materials are retained; unsupported features and unsafe/missing
+references keep the original OBJ. Only one untransformed millimetre 3MF mesh is
+converted; complex projects/assemblies/materials are kept unchanged and reported.
+Preserve geometry retains text coordinates that exceed float32 precision.
+DRC → STL does not reconstruct OBJ materials or 3MF project settings.
+Choose the target format separately from Draco precision. Keep original disables
+conversion; Preserve geometry applies to all files. With 20/24-bit modes,
+explicit Unsupported/No supports filenames or folders use 15 bits; supported
+and unknown files retain the selected precision. Filename/nearest folder labels
+win. Otherwise a quick, bounded raft-and-pillars scan can flag likely supports;
+no detected raft remains Unknown. Results explain the choice. Existing DRC files
+are kept when Draco is selected, or decoded when STL is selected, without an
+automatic re-encoding pass.
+
+Installed Windows/WSL and Docker runtimes bundle the official Draco codec and
+license. There is no separate end-user install step. For a source checkout,
+build it once using `python3 tools/build-draco.py` (CMake and a C++ compiler with
+static standard libraries are required). The builder verifies a pinned source
+checksum and writes `.tools/draco`; runtime updates include that directory.
+Set `CMAKE` when building a Windows runtime package if CMake is not on PATH.
+Uninstalling the app removes its bundled codec, not archives on your storage.
 
 ### Optional STL cleaning during Make release
 

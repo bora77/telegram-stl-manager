@@ -42,6 +42,7 @@ class DownloadHistory:
                 state TEXT NOT NULL, completed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)''')
             for name in ('ignored_at','ignore_reason'):
                 if name not in columns:db.execute(f'ALTER TABLE downloads ADD COLUMN {name} TEXT')
+            if 'storage_receipt' not in columns:db.execute('ALTER TABLE downloads ADD COLUMN storage_receipt TEXT')
             db.execute('''CREATE TABLE IF NOT EXISTS organized_files (
                 operation_id TEXT NOT NULL, topic_url TEXT NOT NULL, source_path TEXT NOT NULL,
                 destination TEXT NOT NULL, filename TEXT NOT NULL, bytes_total INTEGER NOT NULL,
@@ -54,9 +55,22 @@ class DownloadHistory:
         wanted={str(Path(path)):key for key,path in directories.items()}
         result={}
         with self.connect() as db:
-            rows=db.execute("SELECT original_destination,filename,bytes_total,image_status,image_count FROM downloads WHERE state='downloaded' AND original_destination IS NOT NULL ORDER BY completed_at DESC,id DESC").fetchall()
+            rows=db.execute("SELECT original_destination,filename,bytes_total,image_status,image_count,storage_receipt FROM downloads WHERE state='downloaded' AND original_destination IS NOT NULL ORDER BY completed_at DESC,id DESC").fetchall()
         seen=set()
         for row in rows:
+            if row['storage_receipt']:
+                receipt=json.loads(row['storage_receipt'])
+                for output in receipt['outputs']:
+                    path=Path(output['destination']);key=wanted.get(str(path.parent))
+                    if key is None or str(path) in seen:continue
+                    seen.add(str(path))
+                    try:present=path.is_file() and path.stat().st_size==output['size']
+                    except OSError:present=False
+                    entry=result.setdefault(key,{'archives':[],'available':True,'images_checked':True,'image_count':0})
+                    entry['archives'].append({'filename':path.name,'present':present});entry['available'] &= present
+                    entry['images_checked'] &= row['image_status'] in ('complete','complete_with_warnings')
+                    entry['image_count']=max(entry['image_count'],row['image_count'] or 0)
+                continue
             path=Path(row['original_destination']);key=wanted.get(str(path.parent))
             if key is None or str(path) in seen:continue
             seen.add(str(path))
@@ -179,6 +193,34 @@ class DownloadHistory:
                 ','.join(name+'=?' for name in names)+" WHERE id=? AND state!='downloaded'",
                 (done,total,estimate,*(metrics[name] for name in names),item_id))
 
+    def record_storage(self,job,records,receipt):
+        """Keep original attachment identities; only the stored representation changes."""
+        if self.source.topic_id(job['topic_url']) is None:raise ValueError('Storage records are outside the approved source.')
+        outputs=receipt['outputs']
+        if not outputs or any(not Path(o['destination']).is_absolute() or not re.fullmatch('[a-f0-9]{64}',o['sha256']) for o in outputs):raise ValueError('Verified stored outputs are required.')
+        with self.connect() as db:
+            for record in records:
+                for message in record['source_message_ids']:
+                    row=db.execute('SELECT * FROM downloads WHERE source_chat_id=? AND source_message_id=? AND attachment_index=0',(str(self.source.chat_id),message)).fetchone()
+                    if not row or row['state']!='downloaded' or row['topic_url']!=job['topic_url'] or row['filename']!=record['filename'] or row['bytes_total']!=record['size']:
+                        raise ValueError('Stored source identity differs from recorded download history.')
+                    db.execute('UPDATE downloads SET original_destination=?,storage_receipt=?,sha256=COALESCE(sha256,?) WHERE id=?',
+                               (outputs[0]['destination'],json.dumps(receipt),record.get('storage_source_sha256'),row['id']))
+
+    def stored_files(self,topic):
+        result={}
+        with self.connect() as db:rows=[dict(r) for r in db.execute("SELECT filename,bytes_total,source_message_id,image_status,image_count,images_extracted_at,storage_receipt FROM downloads WHERE topic_url=? AND state='downloaded' AND storage_receipt IS NOT NULL",(topic,))]
+        groups={};cache={}
+        for row in rows:
+            raw=row.pop('storage_receipt')
+            if raw not in cache:
+                full=json.loads(raw);cache[raw]={'identity':full['identity'],'mode':full['mode'],'outputs':full['outputs'],'conversion':{'converted':bool(full.get('conversion',{}).get('converted'))}}
+            receipt=cache[raw];group=groups.setdefault(receipt['identity'],{'receipt':receipt,'origins':[],'image':row})
+            group['origins'].append({'filename':row['filename'],'size':row['bytes_total'],'source_message_ids':[row['source_message_id']]})
+        for group in groups.values():
+            for output in group['receipt']['outputs']:result[(output['destination'],output['size'])]=group
+        return result
+
     @contextmanager
     def connect(self):
         db=sqlite3.connect(self.path,timeout=10)
@@ -241,15 +283,20 @@ class DownloadHistory:
             for record in records:
                 if not re.fullmatch('[0-9a-f]{64}',record['sha256']) or not Path(record['destination']).is_absolute():
                     raise ValueError('Verified destination metadata is required.')
+                storage=record.get('storage_receipt')
+                if storage:
+                    outputs=storage.get('outputs',[])
+                    if not outputs or any(not Path(o['destination']).is_absolute() or type(o['size']) is not int or o['size']<0 or not re.fullmatch('[0-9a-f]{64}',o['sha256']) for o in outputs):
+                        raise ValueError('Verified stored archive metadata is required.')
                 row=db.execute('SELECT * FROM downloads WHERE id=?',(record['id'],)).fetchone()
                 if not row or (row['bytes_total'] is not None and row['bytes_total']!=record['size']):
                     raise ValueError('Incomplete release file size.')
                 db.execute("""UPDATE downloads SET state='downloaded',bytes_downloaded=?,bytes_total=?,sha256=?,
                     original_destination=?,completed_at=CURRENT_TIMESTAMP,error=NULL,move_seconds=?,move_average_bps=?,
                     image_count=?,images_destination=?,images_manifest=?,image_status=COALESCE(image_status,'complete'),
-                    images_extracted_at=COALESCE(images_extracted_at,CURRENT_TIMESTAMP) WHERE id=? AND state!='downloaded'""",
+                    images_extracted_at=COALESCE(images_extracted_at,CURRENT_TIMESTAMP),storage_receipt=? WHERE id=? AND state!='downloaded'""",
                     (record['size'],record['size'],record['sha256'],record['destination'],record['move_seconds'],record['move_average_bps'],
-                     len(images),str(images_destination),json.dumps(images),record['id']))
+                     len(images),str(images_destination),json.dumps(images),json.dumps(record['storage_receipt']) if record.get('storage_receipt') else None,record['id']))
 
     def batch_outcome(self,batch_id):
         with self.connect() as db:
@@ -276,6 +323,9 @@ class DownloadHistory:
         ignored=[{k:r[k] for k in ('id','creator','filename','ignore_reason','ignored_at')} for r in rows if r.get('ignored_at')]
         rows=[r for r in rows if not r.get('ignored_at')]
         for row in rows:
+            saved=row.pop('storage_receipt',None)
+            if saved:
+                receipt=json.loads(saved);row['storage_summary']={'mode':receipt['mode'],'outputs':[Path(r['destination']).name for r in receipt['outputs']],'bytes':sum(r['size'] for r in receipt['outputs'])}
             row['progress_total']=row['bytes_total'] if row['bytes_total'] is not None else row['bytes_total_estimate']
             row['total_is_estimate']=row['bytes_total'] is None and row['bytes_total_estimate'] is not None
         all_rows=rows

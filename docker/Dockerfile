@@ -7,6 +7,12 @@ WORKDIR /build/src
 RUN CGO_ENABLED=0 GOOS=linux GOARCH=$TARGETARCH GOMAXPROCS=2 GOMEMLIMIT=2GiB \
     go build -p 1 -trimpath -o /tdl .
 
+FROM python:3.12.14-slim-bookworm AS draco
+RUN apt-get update && apt-get install -y --no-install-recommends build-essential cmake ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+COPY build-draco.py /build/tools/build-draco.py
+RUN python /build/tools/build-draco.py --output /opt/draco
+
 FROM python:3.12.14-slim-bookworm
 ARG TARGETARCH
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -26,6 +32,7 @@ WORKDIR /opt/app
 # Set modes at copy time, avoiding a slow overlay copy-up of the source tree.
 COPY --chmod=0755 app/ ./
 COPY --from=cli /tdl .tools/tdl-stl/tdl
+COPY --from=draco /opt/draco/ .tools/draco/
 RUN python -c 'import hashlib,json,pathlib; p=pathlib.Path(".tools/tdl-stl"); (p/"build.json").write_text(json.dumps({"service_protocol":1,"resume_protocol":1,"binary_sha256":hashlib.sha256((p/"tdl").read_bytes()).hexdigest()}))' \
     && ln -s /state/data data && ln -s /downloads downloads
 COPY entrypoint.sh /usr/local/bin/stl-entrypoint

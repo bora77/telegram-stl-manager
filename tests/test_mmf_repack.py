@@ -81,7 +81,9 @@ class RepackTests(unittest.TestCase):
         with zipfile.ZipFile(source,'w') as archive:
             from tests.test_mmf_pdf import pdf, BODY
             document=self.root/'fixture.pdf';pdf(document,BODY)
-            for name in keep+garbage:archive.writestr(name,document.read_bytes() if name.endswith('.pdf') else b'preserved contents')
+            from PIL import Image
+            picture=self.root/'fixture.jpg';Image.new('RGB',(16,16),'blue').save(picture)
+            for name in keep+garbage:archive.writestr(name,document.read_bytes() if name.endswith('.pdf') else picture.read_bytes() if name.endswith('.jpg') else b'preserved contents')
         original=source.read_bytes()
         work=self.root/'cleaned';output=repack(source,work,'cleanup')[0]
         _,entries=listing(output,self.root,lambda:False)

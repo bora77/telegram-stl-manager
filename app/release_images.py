@@ -61,6 +61,17 @@ def archive_error(text, archive):
     return ArchiveReadError(archive,text)
 
 
+def standalone_rar(archive, work, stopped=lambda: False):
+    """Only explicit archive metadata can override a numbered RAR filename."""
+    try:
+        header, _ = listing(Path(archive), Path(work), stopped)
+    except ExtractionError:
+        return False
+    return (re.search(r'^Type = Rar5?$', header, re.M) is not None
+            and re.search(r'^Multivolume = -$', header, re.M) is not None
+            and re.search(r'^Volumes = 1$', header, re.M) is not None)
+
+
 def volume_key(name):
     """Group archive volumes without confusing a part number with a month."""
     match = re.fullmatch(r'(.+\.(?:7z|zip|rar))\.(\d{3,})', name, re.I)

@@ -33,6 +33,19 @@ def damaged_image_zip(path):
 
 
 class ExtractionTests(unittest.TestCase):
+    def test_numbered_standalone_rar_requires_explicit_volume_metadata(self):
+        from app.release_images import standalone_rar
+        for header,expected in [
+            ('Type = Rar5\nMultivolume = -\nVolumes = 1\n',True),
+            ('Type = Rar\nMultivolume = -\nVolumes = 1\n',True),
+            ('Type = Rar5\nMultivolume = +\nVolumes = 3\n',False),
+            ('Type = Rar5\n',False),
+            ('Type = Split\nMultivolume = -\nVolumes = 1\n',False)]:
+            with self.subTest(header=header),patch('app.release_images.listing',return_value=(header,[])):
+                self.assertEqual(standalone_rar('Example part3.rar','.'),expected)
+        with patch('app.release_images.listing',side_effect=ExtractionError('Missing volume')):
+            self.assertFalse(standalone_rar('Example part3.rar','.'))
+
     def test_image_provenance_retains_nested_model_folders(self):
         with tempfile.TemporaryDirectory() as temp:
             root=Path(temp);archive=root/'release.zip';nested=io.BytesIO()

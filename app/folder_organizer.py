@@ -32,7 +32,7 @@ def inventory(folder):
         if not child.is_symlink() and child.is_dir() and release_month(child.name) is not None:
             candidates.extend(child.iterdir())
     for path in sorted(candidates):
-        if is_image_attachment({'filename':path.name}) or path.is_symlink() or not path.is_file():
+        if path.name=='.collage-set.json' or is_image_attachment({'filename':path.name}) or path.is_symlink() or not path.is_file():
             continue
         relative = str(path.relative_to(folder))
         month = release_month(path.name)
@@ -205,6 +205,8 @@ class Organizer:
                     pass
                 else:
                     plan.update(state='interrupted', message='Preview interrupted. Run another dry run to continue.')
+        from app.organizer_storage import annotate
+        annotate(plan,self.store.history)
         from app.organizer_apply import application_status, RUNNING
         job=application_status(self.store)
         if job:
@@ -258,6 +260,8 @@ class Organizer:
                     'base': str(base), 'files': inventory(target), 'attachments': [], 'warnings': [], 'comparison_mode':'filename_and_size',
                     'heartbeat': time.time(), 'started_at': datetime.now(timezone.utc).isoformat(),
                     'backend':'cli','message': 'Reading exact Telegram filenames and sizes.'}
+            config=self.store.config();plan['storage_mode']=config.get('release_draco_mode','off')
+            plan['storage_config']={k:v for k,v in config.items() if k in ('release_volume_mib','release_compression_level','release_compression_threads')}
             self.store.atomic_write(self.path, plan)
             (self.root / 'data/organizer-stop').unlink(missing_ok=True)
             with (self.root / 'data/organizer.log').open('ab') as log:
@@ -276,6 +280,8 @@ def scan_plan(store, plan_id):
     if plan.get('id') != plan_id:
         return
     ui = None
+    from app.organizer_collages import coverage
+    coverage(plan)
     def save(message=None, **values):
         plan.update(heartbeat=time.time(), **values)
         if message is not None:
@@ -284,6 +290,8 @@ def scan_plan(store, plan_id):
         with store.history.connect() as db:
             downloaded = {(r['filename'],r['bytes_total']) for r in db.execute("SELECT filename,bytes_total FROM downloads WHERE state='downloaded' AND topic_url=?",(plan['topic_url'],))}
         match_files(plan['files'], plan['attachments'], downloaded,complete=plan['state'] not in ACTIVE)
+        from app.organizer_storage import annotate
+        annotate(plan,store.history)
         store.atomic_write(organizer.path, plan)
     try:
         ui = TelegramCLI(root=store.root,config=store.config())

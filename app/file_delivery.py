@@ -49,7 +49,9 @@ def rename_no_replace(sourcefd, source, targetfd, target):
 @contextmanager
 def release_lock(root, base, folder, month, stopped=lambda:False, waiting=lambda:None, *, blocking=True):
     """Serialize work on one destination month, across independent workers."""
-    identity=json.dumps([str(Path(base).resolve()).casefold(),folder.casefold(),month])
+    from app.release_rules import release_month
+    lock_month=release_month(str(month)) or month
+    identity=json.dumps([str(Path(base).resolve()).casefold(),folder.casefold(),lock_month])
     directory=Path(root)/'data/release-locks';directory.mkdir(parents=True,exist_ok=True)
     with (directory/(hashlib.sha256(identity.encode()).hexdigest()+'.lock')).open('a') as lock:
         last=0

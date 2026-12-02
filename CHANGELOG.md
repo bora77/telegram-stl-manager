@@ -1,5 +1,16 @@
 # Version history
 
+## 0.2.20
+
+- Optionally create missing square collage sets while organizing: multi-image models get dedicated collages and single-image models share overviews, using the same Auto-fill as the editor. Existing collages and manual drafts are preserved; interrupted sets can be resumed.
+- Filter the organizer artist dropdown to creators with assigned folders.
+- Show release-level collage coverage alongside organizer file counts, including missing collages and total collage images.
+- Recognize standalone numbered RAR archives from their actual metadata, avoiding false missing-volume errors in downloads and organization.
+- Add optional target mesh formats under Storage settings, including Draco encoding and DRC-to-STL decoding. Keep original is the default; DRC requires decoding for slicers without Draco support.
+- Apply storage conversion to Telegram downloads and explicitly organized archives, with saved progress and verified output receipts. Distribution-platform releases retain their original mesh formats for uploading and convert stored copies afterward; failed storage work can be retried without uploading again.
+
+Existing Windows installations can use the optional in-app update. Docker installations use their platform update launcher. Settings, subscriptions and download history are retained.
+
 ## 0.2.19
 
 - Distinguish monthly releases, welcome packs, ongoing loyalty rewards and named collections in distribution queues.

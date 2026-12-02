@@ -31,6 +31,7 @@ def cleanup_published_sources(manager,plan):
     if not plan.get('publication') or not plan.get('items') or not plan.get('outputs'):return
     try:
         with release_lock(manager.root,plan['base'],plan['folder'],plan['release_folder']):
+            plan.update(next(p for p in rows(manager) if p['id']==plan['id']))
             plan['source_cleanup']={'state':'running','message':'Checking release and source archives before cleanup.'};save(manager,plan)
             source_root=Path(plan['base'])/plan['folder']/plan['release_folder']/(manager.label+' sources')
             sources={};included=set(plan['keys']);eligible=[]
@@ -116,11 +117,20 @@ def preparation_status(manager):
                 summary['keys']=sorted(set(summary['keys'])|set(plan['keys']))
                 summary['published_keys']=sorted(set(summary['published_keys'])|set(plan['keys']))
                 continue
-            history=sorted((r for r in uploads['attempts'] if r['preparation_id']==plan['id'] and not r.get('parent_upload_id')),key=lambda r:r['created_at'])
+            history=sorted((r for r in uploads['attempts'] if r['preparation_id']==plan['id'] and not r.get('parent_upload_id') and not r.get('storage_only')),key=lambda r:r['created_at'])
             last=history[-1] if history else plan.get('test_upload')
             summary.setdefault('packages',[]).append({'id':plan['id'],'title':plan['title'],'published':bool(plan.get('publication')),'upload':({k:last.get(k) for k in ('id','state','message','bytes','total','speed_mbps','current','queue_position','can_finish')}|{'files':[{k:f.get(k) for k in ('name','size','uploaded','state')} for f in last.get('files',[])]}) if last else None,'attempted':bool(last),'upload_state':last.get('state') if last else None,'upload_message':last.get('message','Test upload '+last.get('state','')) if last else ''})
             summary.update(number=plan['number'],title=plan['title'],directory=plan['directory'])
             summary['packages'][-1]['source_cleanup']=plan.get('source_cleanup')
+            summary['packages'][-1]['storage']=plan.get('storage')
+            storage_job=next((r for r in uploads['attempts'] if r.get('storage_only') and r['preparation_id']==plan['id'] and r['state']=='queued'),None)
+            if storage_job:summary['packages'][-1]['storage']={**(plan.get('storage') or {}),'state':'queued','task_id':storage_job['id'],'message':storage_job['message']}
+            elif (plan.get('storage') or {}).get('state')=='running' and not uploads['active']:
+                summary['packages'][-1]['storage']={**plan['storage'],'state':'warning','message':'Storage preparation was interrupted. Retry storage only; the verified upload is retained.'}
+            if summary['packages'][-1]['storage']:
+                summary['packages'][-1]['storage']={k:v for k,v in summary['packages'][-1]['storage'].items() if k!='draco'}
+            conversion=(plan.get('storage') or {}).get('draco') or plan.get('draco')
+            if (conversion or {}).get('policy',{}).get('mode','off')!='off':summary['packages'][-1]['draco']=conversion
             summary['keys']=sorted(set(summary['keys'])|set(plan['keys']))
             summary['published_keys']=sorted(set(summary['published_keys'])|set(plan.get('publication',{}).get('keys',[])))
         else:summary['pending']=plan['title']
@@ -202,7 +212,8 @@ def confirm_released(manager, payload):
         if plan['state']!='complete' or not upload:
             raise ValueError('A verified successful upload is required before confirming publication.')
         # A replaced/test archive must not mark the original source versions as published.
-        expected={(Path(f['path']).name,f.get('size'),f.get('sha256')) for f in plan.get('outputs',[])}
+        from app.storage_conversion import upload_outputs
+        expected={(Path(f['path']).name,f.get('size'),f.get('sha256')) for f in upload_outputs(plan,upload)}
         actual={(f.get('source_name',f['name']),f.get('size'),f.get('sha256')) for f in upload.get('files',[]) if f.get('kind')=='archive' or not f.get('name','').lower().endswith('.jpg')}
         if not expected or expected!=actual or any(not f[2] for f in expected):
             raise ValueError('Uploaded archives differ from the prepared release. Upload the real prepared archives first.')
@@ -275,6 +286,8 @@ def release_lifecycle(items, prepared):
             state['finished']=False;state['new_files']+=1
     for key,state in result.items():
         if any(not p.get('published') for p in prepared.get(key,{}).get('packages',[])):
+            state['finished']=False
+        if any((p.get('storage') or {}).get('state') in ('queued','running','warning') or (p.get('storage') or {}).get('cleanup_warning') for p in prepared.get(key,{}).get('packages',[])):
             state['finished']=False
     return result
 
@@ -396,6 +409,8 @@ def start(manager,payload,synchronous=False):
         plan['delivery']=payload.get('delivery')
         plan.setdefault('compression_level',config.get('release_compression_level',7))
         plan['compression_threads']=config.get('release_compression_threads',0)
+        plan.setdefault('storage_mode',config.get('release_draco_mode','off'))
+        plan['draco_mode']='off'
         plan['metadata_privacy']=config.get('release_metadata_privacy',True)
         plan.setdefault('volume_bytes',config.get('release_volume_mib',4000)*1024*1024)
         plan['stl_cleaner']=config.get('release_stl_cleaner','off')
@@ -440,6 +455,7 @@ def execute(manager,plan):
     metadata_privacy=plan.get('metadata_privacy',config.get('release_metadata_privacy',True))
     volume_bytes=plan.get('volume_bytes',config.get('release_volume_mib',4000)*1024*1024)
     cleaner=plan.get('stl_cleaner',config.get('release_stl_cleaner','off'))
+    draco_mode='off' # Upload archives preserve input mesh formats; storage converts after upload.
     cotton_level=plan.get('cotton_level',config.get('release_cotton_level',0))
     cotton_directory=plan.get('cotton_directory',config.get('release_cotton_directory',''))
     work=manager.directory/'release-preparation'/plan['id'];work.mkdir(parents=True,exist_ok=True)
@@ -448,6 +464,10 @@ def execute(manager,plan):
         manager.progress(phase=phase,message=plan['title'],bytes=percent,expected=100,progress_unit='percent',cleaner_file=None,cleaner_total=None,current_file=None,file_index=None,file_total=None,speed_mbps=0)
     def metadata_progress(filename,index,total):
         manager.progress(phase='processing_metadata',message='Removing timestamps · '+filename,bytes=round(100*index/max(1,total),1),expected=100,progress_unit='percent',current_file=filename,file_index=index+1,file_total=total,speed_mbps=0)
+    def draco_progress(filename,index,total,seconds):
+        manager.progress(phase='converting_meshes',message=('Decoding DRC to STL' if draco_mode=='decode' else 'Converting mesh to DRC')+' · '+filename,
+                         bytes=index,expected=total,progress_unit='files',current_file=filename,file_index=min(index+1,total),file_total=total,
+                         mesh_seconds=round(seconds,1),mesh_done=index,mesh_total=total,speed_mbps=0)
     def pdf_progress(filename,index,total,stage,page,pages,percent):
         manager.progress(phase='processing_pdfs',message=('Verifying washed PDF' if stage=='verifying' else 'Washing PDF')+' · '+filename+' · file '+str(index)+'/'+str(total)+' · page '+str(page)+'/'+str(pages),bytes=round(percent,1),expected=100,progress_unit='percent',current_file=filename,file_index=index,file_total=total,speed_mbps=0)
     last_clean=[0,None]
@@ -514,13 +534,15 @@ def execute(manager,plan):
             if image.suffix.lower() in ('.jpg','.jpeg','.png','.webp'):
                 if image.is_symlink() or not image.is_file():raise ValueError('Invalid release image: '+image.name)
                 image_paths.add(str(image))
-        if image_paths:reusable=None
+        if image_paths or draco_mode!='off':reusable=None
         if reusable:
             packed=reusable
             manager.progress(phase='moving',message='Reusing verified archive · '+plan['title'],bytes=0,expected=0)
         else:
             identity=hashlib.sha256((plan['id']+json.dumps(sorted(plan['keys']))).encode()).hexdigest()
-            packed=repack(sources[0]['path'],work/'packed',identity,progress,manager.stopped,compression_level=compression,compression_threads=threads,metadata_privacy=metadata_privacy,metadata_progress=metadata_progress,pdf_progress=pdf_progress,volume_bytes=volume_bytes,sources=sources,release_name=plan['title'],stl_cleaner=cleaner,cotton_level=cotton_level,cotton_directory=cotton_directory,cleaner_progress=cleaning_progress,release_images=sorted(image_paths))
+            packed=repack(sources[0]['path'],work/'packed',identity,progress,manager.stopped,compression_level=compression,compression_threads=threads,metadata_privacy=metadata_privacy,metadata_progress=metadata_progress,pdf_progress=pdf_progress,volume_bytes=volume_bytes,sources=sources,release_name=plan['title'],stl_cleaner=cleaner,cotton_level=cotton_level,cotton_directory=cotton_directory,cleaner_progress=cleaning_progress,release_images=sorted(image_paths),draco_mode=draco_mode,draco_progress=draco_progress)
+        if not reusable:
+            plan['draco']=json.loads((work/'packed/repack.json').read_text()).get('draco')
         for record in manager.get('prepared_images:'+plan['release_key'],{}).get('images',[]):
             images.setdefault(record['path'],record)
         fallback=[]
@@ -540,6 +562,11 @@ def execute(manager,plan):
         plan.update(state='complete',metadata_privacy=metadata_privacy,stl_cleaner=cleaner,cotton_level=cotton_level,compression_level=compression,volume_bytes=volume_bytes,outputs=outputs,directory=str(Path(plan['base'])/plan['folder']/plan['release_folder']/Path(*sub)),completed_at=time.time(),collage_included=True)
         save(manager,plan)
         manager.progress(phase='complete',message=plan['title']+' prepared',bytes=100,expected=100)
+        conversion=plan.get('draco') or {}
+        if draco_mode!='off':
+            warnings=[r['name']+': '+r['reason'] for r in conversion.get('skipped',[])]
+            if conversion.get('nested_archives_unchanged'):warnings.append('Nested archives were retained without mesh conversion: '+str(len(conversion['nested_archives_unchanged'])))
+            manager.progress(warnings=warnings,mesh_done=len(conversion.get('converted',[])),mesh_total=len(conversion.get('converted',[]))+len(conversion.get('skipped',[])))
 
 
 if __name__=='__main__':

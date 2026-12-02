@@ -72,6 +72,15 @@ function uploadPanel(pack){
  for(const f of job.files||[]){const row=document.createElement('div');row.className='upload-file';row.append(text('span',f.name||''),text('small',sizeLabel(f.size||0)+' · '+f.state));if(['uploading','verifying'].includes(f.state)){const bar=document.createElement('progress');bar.max=f.size||1;bar.value=f.uploaded||0;bar.setAttribute('aria-label',(f.name||'File')+' upload progress');row.append(bar)}body.append(row)}
  panel.append(body);return panel;
 }
+function storagePanel(pack){
+ const job=pack.storage;if(!job)return null;
+ const panel=document.createElement('div');panel.className='upload-panel storage-panel';panel.append(text('strong','Storage preparation'),text('p',job.message||job.state));
+ if(job.stored_bytes!=null)panel.append(text('small',`Archive size: ${sizeLabel(job.upload_bytes)} → ${sizeLabel(job.stored_bytes)}`));
+ if(job.state==='queued'&&job.task_id){const cancel=text('button','Remove storage retry from queue');cancel.className='secondary';cancel.onclick=()=>act('upload',{cancel_queued:job.task_id});panel.append(cancel);}
+ if(job.state==='running'){const bar=document.createElement('progress');bar.setAttribute('aria-label','Storage preparation progress');bar.max=job.total||100;if(job.total)bar.value=job.bytes||0;else bar.removeAttribute('value');panel.append(bar,text('small',job.phase==='converting_meshes'?`${job.bytes||0} / ${job.total||0} meshes · ${job.seconds||0}s on current file`:job.total?`${Math.round(100*(job.bytes||0)/job.total)}%`:''));const stop=text('button','Stop storage');stop.className='secondary';stop.onclick=()=>act('upload',{stop_storage:pack.id});panel.append(stop);}
+ if(job.state==='warning'||job.cleanup_warning){const retry=text('button','Retry storage only');retry.className='secondary';retry.onclick=()=>act('upload',{retry_storage:pack.id});panel.append(retry);if(job.cleanup_warning)panel.append(text('small',job.cleanup_warning));}
+ return panel;
+}
 function workflowStep(button,number,state,label){
  const step=document.createElement('div');step.className='workflow-step';step.dataset.state=state;
  const heading=document.createElement('div');heading.className='workflow-heading';
@@ -86,9 +95,11 @@ function releaseStatus(group){
  if(lifecycle?.finished)return 'Released';
  const percent=(done,total)=>total>0?' · '+Math.min(100,Math.floor(100*(done||0)/total))+'%':'';
  const packages=prep?.packages||[],uploading=packages.find(p=>['queued','preparing','uploading','verifying','conversation'].includes(p.upload?.state));
+ const storing=packages.find(p=>p.storage?.state==='running');if(storing)return 'Preparing storage copy'+percent(storing.storage.bytes,storing.storage.total);
+ if(packages.some(p=>p.storage?.state==='warning'||p.storage?.cleanup_warning))return 'Storage needs attention · Upload retained';
  if(uploading){if(uploading.upload.state==='preparing'&&data.active&&data.job?.action==='package'&&data.job.release_key===group.key)return (data.job.phase==='repacking'?'Compressing archive':'Preparing archive')+percent(data.job.bytes,data.job.expected);return uploading.upload.state==='queued'?(uploading.upload.message||'Queued'):uploading.upload.state==='conversation'?'Bot conversation · '+(uploading.upload.message||'Waiting for reply'):uploading.upload.state==='preparing'?'Preparing upload':(uploading.upload.state==='verifying'?'Verifying upload':'Uploading')+percent(uploading.upload.bytes,uploading.upload.total);}
  if(data.active&&data.job?.release_key===group.key){
-  const job=data.job,phase={starting:'Starting',downloading:'Downloading',unpacking:'Unpacking archives',cleaning_stls:'Cleaning STLs',processing_pdfs:'Cleaning PDFs',processing_metadata:'Removing timestamp metadata',repacking:'Compressing archive',verifying_archive:'Verifying archive',verifying_inputs:'Verifying files',extracting:'Extracting images',moving:'Moving files'}[job.phase]||(job.action==='prepare_images'?'Preparing images':job.action==='package'?'Making release':'Processing release');
+  const job=data.job,phase={starting:'Starting',downloading:'Downloading',unpacking:'Unpacking archives',cleaning_stls:'Cleaning STLs',processing_pdfs:'Cleaning PDFs',processing_metadata:'Removing timestamp metadata',converting_meshes:'Converting meshes',repacking:'Compressing archive',verifying_archive:'Verifying archive',verifying_inputs:'Verifying files',extracting:'Extracting images',moving:'Moving files'}[job.phase]||(job.action==='prepare_images'?'Preparing images':job.action==='package'?'Making release':'Processing release');
   return phase+(job.cleaner_total?` · ${job.cleaner_done||0}/${job.cleaner_total} files`:'')+percent(job.bytes,job.expected)+(job.image_total!=null?` · ${job.image_count||0}/${job.image_total} images`:'');
  }
  if(group.recorded<group.items.length&&data.existing_releases?.[group.key]?.recorded)return `${data.existing_releases[group.key].recorded} recorded · ${group.items.length-group.recorded} new/updated`;
@@ -120,6 +131,7 @@ function confirmReleasedModal(pack){
 function releaseModal(group,pack=null){
  const dialog=document.createElement('dialog');dialog.className='release-dialog';dialog.setAttribute('aria-labelledby','release-dialog-title');
  const title=text('h2','Make release');title.id='release-dialog-title';dialog.append(title,text('p',group.creator+' · '+(pack?.title||group.name)));
+ if(pack?.storage?.state==='complete'&&pack.draco?.converted?.length)dialog.append(text('p','The local archive has been converted for storage. A direct re-upload sends that stored version. Releasing through the bot reuses a verified release-channel upload when available.'));
  const form=document.createElement('form');form.method='dialog';
  const label=(caption,node)=>{const l=text('label',caption);if(!node.hasAttribute('aria-label'))node.setAttribute('aria-label',caption);l.append(node);return l};
  const mode=document.createElement('select');mode.setAttribute('aria-label','Release action');mode.append(new Option('Upload to my release channel','pad'),new Option('Release through a bot','bot'),new Option('Just mark as finished','finished'));form.append(label('What would you like to do?',mode));
@@ -201,7 +213,16 @@ function queue(){
    if(prep?.directory)actions.append(text('small','Prepared: '+prep.title+' · '+prep.directory));
    else if(first.release_folder)actions.append(text('small','Creates a 7-Zip set using your configured compression and part size. Later additions get numbered addenda.'));
    for(const pack of prep?.packages||[]){
-    const upload=text('button',pack.attempted?'Re-upload':'Upload release');
+    const stored=storagePanel(pack);if(stored)actions.append(stored);
+    if(pack.draco){
+     const report=pack.draco,box=document.createElement('details');box.append(text('summary',`Mesh conversion · ${report.converted.length} converted · ${report.skipped.length} kept · ${sizeLabel(report.input_bytes)} → ${sizeLabel(report.output_bytes)} (mesh files)`));
+     if(report.already_target)box.append(text('p',`${report.already_target} files already in the target format were kept unchanged.`));
+     for(const item of report.converted){const precision=item.position_bits===0?'Preserve geometry':item.position_bits?`${item.position_bits} bits`:'Decoded to STL';box.append(text('p',`${item.output}: ${precision}${item.support?' · '+item.support.reason:''}`));}
+     for(const item of report.skipped)box.append(text('p',item.name+': '+item.reason));
+     if(report.nested_archives_unchanged?.length)box.append(text('p',`${report.nested_archives_unchanged.length} nested archives left unchanged.`));
+     actions.append(box);
+    }
+    const upload=text('button',pack.attempted&&pack.upload?.state!=='needs_review'?'Re-upload':'Upload release');
     upload.disabled=['queued','preparing','uploading','verifying','conversation'].includes(pack.upload?.state);upload.title=pack.title;
     upload.onclick=()=>releaseModal(group,pack);
     actions.append(upload);
@@ -251,7 +272,7 @@ function render(reset=false){$('connection').hidden=data.connected;$('sub-count'
   connection_message:!data.connected?'Connect your MMF account to check for downloads.':''
  });
 
- const job=data.job;$('job').hidden=!job.phase;$('job-message').textContent=job.message||'';$('job-message').classList.toggle('error',['error','interrupted'].includes(job.phase));$('progress').hidden=!data.active;if(job.expected>0)$('progress').value=Math.min(100,100*(job.bytes||0)/job.expected);else if(job.total>0)$('progress').value=Math.min(100,100*(job.done||0)/job.total);else $('progress').removeAttribute('value');$('metrics').textContent=[job.phase==='cleaning_stls'?`Cleaning STL ${job.cleaner_index||0} of ${job.cleaner_total||0}`:job.phase==='processing_pdfs'?'Processing PDF footer stamps':job.phase==='processing_metadata'?`Removing timestamps · ${job.file_index||0} of ${job.file_total||0} files`:job.phase,job.phase==='cleaning_stls'?`${job.cleaner_done||0} completed · ${job.cleaner_seconds||0}s on current file`:'',job.image_total!=null?`${job.image_count||0} / ${job.image_total} images`:'',data.active&&job.expected?((job.progress_unit==='percent'||['unpacking','repacking','verifying_archive'].includes(job.phase))?`${job.bytes||0}%`:`${((job.bytes||0)/1e6).toFixed(1)} / ${(job.expected/1e6).toFixed(1)} MB`):'',data.active&&job.speed_mbps?`${job.speed_mbps} MB/s`:''].filter(Boolean).join(' · ');$('errors').replaceChildren(...(job.errors||[]).map(e=>{const p=text('p',`${e.creator} · ${e.release}: ${e.error}`);p.className='error';return p}));for(const warning of job.warnings||[])$('errors').append(text('p','Warning: '+warning));queue();
+ const job=data.job;$('job').hidden=!job.phase;$('job-message').textContent=job.message||'';$('job-message').classList.toggle('error',['error','interrupted'].includes(job.phase));$('progress').hidden=!data.active;if(job.expected>0)$('progress').value=Math.min(100,100*(job.bytes||0)/job.expected);else if(job.total>0)$('progress').value=Math.min(100,100*(job.done||0)/job.total);else $('progress').removeAttribute('value');$('metrics').textContent=[job.phase==='converting_meshes'?`Meshes ${job.mesh_done||0} / ${job.mesh_total||0} · ${job.mesh_seconds||0}s on current file`:job.phase==='cleaning_stls'?`Cleaning STL ${job.cleaner_index||0} of ${job.cleaner_total||0}`:job.phase==='processing_pdfs'?'Processing PDF footer stamps':job.phase==='processing_metadata'?`Removing timestamps · ${job.file_index||0} of ${job.file_total||0} files`:job.phase,job.phase==='cleaning_stls'?`${job.cleaner_done||0} completed · ${job.cleaner_seconds||0}s on current file`:'',job.image_total!=null?`${job.image_count||0} / ${job.image_total} images`:'',data.active&&job.expected&&job.progress_unit!=='files'?((job.progress_unit==='percent'||['unpacking','repacking','verifying_archive'].includes(job.phase))?`${job.bytes||0}%`:`${((job.bytes||0)/1e6).toFixed(1)} / ${(job.expected/1e6).toFixed(1)} MB`):'',data.active&&job.speed_mbps?`${job.speed_mbps} MB/s`:''].filter(Boolean).join(' · ');$('errors').replaceChildren(...(job.errors||[]).map(e=>{const p=text('p',`${e.creator} · ${e.release}: ${e.error}`);p.className='error';return p}));for(const warning of job.warnings||[])$('errors').append(text('p','Warning: '+warning));queue();
 }
 async function refresh(reset=false){if(inFlight)return;inFlight=true;try{const oldActive=data?.active;const oldCreators=JSON.stringify(data?.creators);data=await request('');render(reset||oldActive!==data.active&&!dirty);if(oldCreators!==JSON.stringify(data.creators))artists()}catch(e){notice(e.message,true)}finally{inFlight=false}}
 let fileStatusPending=false,lastFileStatus=0,lastVisibleFiles='';

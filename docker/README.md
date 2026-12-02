@@ -59,6 +59,38 @@ launcher; restarting the computer does not automatically start this package.
 
 ## Updates and recovery
 
+Optional **Target mesh file format** in Storage settings runs before final saving
+for Telegram downloads. MMF/Gumroad upload archives keep original mesh formats;
+storage conversion follows a verified channel-only upload or successful bot
+publication. Choose geometry-preserving or 24/20-bit STL → DRC, or DRC → STL.
+It defaults to Off. Converted stored archives use `[DRC]`/`[STL]` suffixes;
+uploaded receipts remain separate. Retry storage only does not upload again.
+Progress and mesh-file sizes are recorded; figures
+shown before conversion are estimates. Nested archives and unconvertible files
+are retained and reported. The Docker build includes pinned official Draco tools
+and their license for the target architecture. No host codec, MeshLab or slicer
+installation is needed. See INSTALL.md for precision and format limitations.
+STL, triangular OBJ and simple mesh-only 3MF share the selected mode. Complex
+3MF projects and unsupported OBJ features remain unchanged and are reported.
+Keep original disables conversion; Preserve geometry applies to all files.
+Quantized modes use 15 bits for explicitly unsupported filenames/folders and
+the selected precision for supported or unknown models. Unlabelled files get
+a quick raft heuristic; an inconclusive result does not imply unsupported.
+Existing DRC files are kept when Draco is the target.
+Organize folders applies these settings to existing matched archives only when
+you click Apply. Preview is read-only and records the intended mode. Converted
+copies remain recognized; changing the target to STL and applying a new preview
+can decode them. New copies are verified before unchanged originals are removed,
+and interrupted work resumes from its journal. MMF/Gumroad-managed release
+archives retain their release workflow.
+
+Organizer Apply and Resume offer **Create missing collages**, off by default.
+It uses the editor’s local Auto-fill to save square collage sets: multi-image
+models get dedicated collages; single-image models share overviews, up to nine
+images per collage. Existing collages and manual drafts are preserved;
+missing images or collage failures are reported without undoing archive work.
+No additional dependency or AI service is required.
+
 Routine MMF checks cover the current release month plus five previous months,
 and ongoing/undated collections. Use **Check older releases** for earlier dated
 releases, then start their downloads manually. Cached history is retained. The

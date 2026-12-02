@@ -238,8 +238,11 @@ def status(collages,job_id):
             else:job.update(state='failed',message='Auto-fill was interrupted. Try again.')
     return job
 
-def execute(collages,job):
-    def save():collages.store.atomic_write(collages.cache/('auto-'+job['id']+'.json'),job)
+def execute(collages,job,stopped=lambda:False,progress=lambda job:None):
+    def save(check=True):
+        if check and stopped():raise ValueError('Auto-fill stopped.')
+        collages.store.atomic_write(collages.cache/('auto-'+job['id']+'.json'),job)
+        if check:progress(job)
     try:
         release=collages.release(job['release_id']);records=[collages.image_record(i) for i in job['image_ids']]
         if any(r['release_id']!=release['id'] for r in records):raise ValueError('Release selection changed.')
@@ -265,7 +268,7 @@ def execute(collages,job):
         job.update(message='Grouping and selecting images…');save()
         result=choose(candidates,job['seed'])
         job.update(state='complete',message='Suggestion ready. Review the grid before saving.',result=result,warnings=errors);save()
-    except Exception as error:job.update(state='failed',message=str(error));save()
+    except Exception as error:job.update(state='failed',message=str(error));save(False)
 
 if __name__=='__main__':
     from app.collages import CollageStore

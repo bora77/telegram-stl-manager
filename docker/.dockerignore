@@ -1,6 +1,7 @@
 *
 !Dockerfile
 !entrypoint.sh
+!build-draco.py
 !app/
 !app/**
 !build/

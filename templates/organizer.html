@@ -26,18 +26,19 @@
 @media(max-width:850px){.organizer-run.panel{padding:20px}.organization-activity,.organization-phase{padding:16px}.organization-overview{align-items:flex-start;flex-direction:column;gap:8px}}
 @media(prefers-reduced-motion:reduce){.organization-activity[data-active=true] .application-heading:before{animation:none}.organizer-run progress::-webkit-progress-value{transition:none}}
 .artist-field{display:grid;gap:8px;min-width:0}.artist-picker-row{display:flex;align-items:center;gap:10px;min-width:0}.artist-picker-row select{flex:1;min-width:0}.artist-picker-row #organizer-artist-logo{flex:none;display:flex}.artist-picker-row .artist-profile-badge{margin:0}
+.selection-fields .assigned-choice{display:flex;align-items:center;gap:8px;font-size:12px;cursor:pointer}.selection-fields .assigned-choice input{width:16px;height:16px;min-width:16px;padding:0;margin:0;accent-color:#7651a6}
 </style>
 <main class="app-main">__APP_LAYOUT__
 <p>Register archives you already have as downloaded in this tool and organize them into the same creator and release folder structure used for new downloads. Choose an artist and its existing folder, then preview the matches and proposed changes before applying them.</p>
 <p style="color:#e5484d"><strong>Beta — for testers only.</strong><br>Organize folders is incomplete and may contain bugs. Review the preview and keep independent backups before applying changes.</p>
-<section class="panel"><div class="selection-fields"><label>Find artist<input id="search" type="search" placeholder="Search the approved Table of Contents"></label><div class="artist-field"><label for="artist">Artist</label><div class="artist-picker-row"><select id="artist"><option value="">Choose an artist</option></select><span id="organizer-artist-logo"></span></div></div><label>Existing creator folder<select id="folder"><option value="">Choose an existing folder</option></select><small id="folder-hint" aria-live="polite">Choose an artist first.</small></label></div><div class="action-buttons"><button id="preview" class="primary" disabled>Preview</button><button id="stop" hidden>Stop</button></div><p id="base" class="path"></p><small>Preview reads exact filenames and sizes from Telegram. It does not move files.</small><p id="page-error" role="alert" hidden></p></section>
+<section class="panel"><div class="selection-fields"><label>Find artist<input id="search" type="search" placeholder="Search the approved Table of Contents"></label><div class="artist-field"><label for="artist">Artist</label><div class="artist-picker-row"><select id="artist"><option value="">Choose an artist</option></select><span id="organizer-artist-logo"></span></div><label class="assigned-choice"><input id="assigned-only" type="checkbox"> With assigned folder</label></div><label>Existing creator folder<select id="folder"><option value="">Choose an existing folder</option></select><small id="folder-hint" aria-live="polite">Choose an artist first.</small></label></div><div class="action-buttons"><button id="preview" class="primary" disabled>Preview</button><button id="stop" hidden>Stop</button></div><p id="base" class="path"></p><small>Preview reads exact filenames and sizes from Telegram. It does not move files.</small><p id="page-error" role="alert" hidden></p></section>
 <section id="application" class="panel organizer-run" aria-live="polite" hidden>
 <div id="organization-activity" class="organization-activity"><strong id="application-title" class="application-heading"></strong><p id="application-message"></p><div class="organization-overview"><strong id="application-percent"></strong><span id="application-counts"></span></div><progress id="application-progress" max="100" aria-label="Organization progress" hidden></progress></div>
 <div id="organization-phase" class="organization-phase" hidden><strong id="phase-title">Current operation</strong><progress id="phase-progress" max="100" aria-label="Current organization phase progress" hidden></progress><small id="phase-detail" hidden></small></div>
-<details id="error-details" hidden><summary>Show error details</summary><pre id="error-text"></pre></details><details id="image-warning-details" hidden open><summary id="image-warning-summary">Warnings</summary><ul id="image-warnings"></ul></details><div id="organization-actions" class="action-buttons" hidden><button id="repair" class="primary" hidden>Download missing/incomplete parts &amp; retry</button><button id="resume" hidden>Resume organization</button></div><small id="repair-hint" hidden></small></section>
+<details id="error-details" hidden><summary>Show error details</summary><pre id="error-text"></pre></details><details id="image-warning-details" hidden open><summary id="image-warning-summary">Warnings</summary><ul id="image-warnings"></ul></details><div id="organization-actions" class="action-buttons" hidden><button id="repair" class="primary" hidden>Download missing/incomplete parts &amp; retry</button><label id="resume-collages-label" class="image-choice" hidden><input id="resume-collages" type="checkbox"> Create missing collages when resuming</label><button id="resume" hidden>Resume organization</button></div><small id="repair-hint" hidden></small></section>
 <section id="preview-panel" class="panel" hidden><div id="status" role="status"></div><p id="scope"></p><progress id="scan" hidden aria-label="Telegram comparison progress"></progress><small id="scan-detail" hidden></small><small id="live-note" hidden>Updates automatically while the organizer is running.</small>
 <div id="preview-results" hidden><div id="metrics" class="metrics"></div>
-<div id="apply-controls" class="apply-controls" hidden><label class="image-choice"><input id="extract-images" type="checkbox" checked> Extract images for releases without a saved result</label><small>Preview only compares filenames and sizes. Apply moves files into monthly folders, extracts images into release_images when needed, and records matches as downloaded.</small><p id="apply-summary"></p><p id="image-summary"></p><button id="apply" class="primary" disabled>Apply remaining work</button></div>
+<div id="apply-controls" class="apply-controls" hidden><label class="image-choice"><input id="extract-images" type="checkbox" checked> Extract images for releases without a saved result</label><label class="image-choice"><input id="create-collages" type="checkbox"> Create missing collages</label><small>Square collages per model/set when it has multiple pictures; single-image models share overviews. Up to 9 images per collage. Existing collages and manual drafts are kept. You can edit generated collages afterward.</small><small>Preview only compares filenames and sizes. Apply moves files into monthly folders, extracts images when selected, records matches as downloaded, and applies Storage settings to the final archives. Preview never converts files.</small><p id="apply-summary"></p><p id="image-summary"></p><button id="apply" class="primary" disabled>Apply remaining work</button></div>
 <div class="controls"><label>Show<select id="filter"><option value="all" selected>All files</option><option value="move">To move</option><option value="record">To record as downloaded</option><option value="recorded">Recorded as downloaded</option><option value="review">Needs review</option><option value="keep">Already structured</option></select></label></div>
 <div class="table"><table><thead><tr><th>Existing file</th><th>Monthly location</th><th>Folder action</th><th>Local size</th><th>Telegram size</th><th>Comparison</th><th>Download history</th></tr></thead><tbody id="rows"></tbody></table></div>
 <details id="scan-notes" hidden><summary>Scan notes</summary><ul id="warnings"></ul></details><small>Matches use exact filenames and byte sizes. Different names or sizes stay for review.</small></div></section>
@@ -71,7 +72,7 @@ function node(tag,text,className){const n=document.createElement(tag);n.textCont
 function rememberView(){
  if(!ready||!viewLoaded)return;
  const text=JSON.stringify({base:el('base').textContent,topic_url:el('artist').value,creator_folder:el('folder').value,
-  plan_id:previewPlanId,preview_choice:previewChoice,job_id:followingJobId,filter:el('filter').value,extract_images:el('extract-images').checked,expanded_releases:[...expandedReleases]});
+  plan_id:previewPlanId,preview_choice:previewChoice,job_id:followingJobId,filter:el('filter').value,extract_images:el('extract-images').checked,create_collages:el('create-collages').checked,expanded_releases:[...expandedReleases]});
  if(text===savedViewText)return;
  try{sessionStorage.setItem(viewStorageKey,text);savedViewText=text}catch{}
 }
@@ -94,11 +95,13 @@ function restoreView(){
   expandedReleases=new Set(Array.isArray(saved.expanded_releases)?saved.expanded_releases.filter(key=>typeof key==='string'):[]);
   if([...el('filter').options].some(o=>o.value===saved.filter))el('filter').value=saved.filter;
   if(typeof saved.extract_images==='boolean')el('extract-images').checked=saved.extract_images;
+  if(typeof saved.create_collages==='boolean')el('create-collages').checked=saved.create_collages;
  }catch{}
 }
 function artists(){
  const old=el('artist').value,query=el('search').value.trim().toLowerCase();
- const matches=creators.filter(c=>c.name.toLowerCase().includes(query));
+ const assigned=new Set(subscriptions.filter(s=>typeof s.creator_folder==='string'&&s.creator_folder.trim()).map(s=>s.topic_url));
+ const matches=creators.filter(c=>c.name.toLowerCase().includes(query)&&(!el('assigned-only').checked||assigned.has(c.topic_url)));
  el('artist').replaceChildren(new Option('Choose an artist',''));
  for(const c of matches)el('artist').append(new Option(c.name,c.topic_url));
  el('artist').value=old&&matches.some(c=>c.topic_url===old)?old:(query&&matches.length?matches[0].topic_url:'');
@@ -134,7 +137,7 @@ function render(){
  el('stop').hidden=!running||previewPending;
  el('stop').disabled=actionPending;
  el('preview').disabled=!ready||actionPending||running||!el('artist').value||!el('folder').value;
- for(const id of ['search','artist','folder'])el(id).disabled=!ready||running||actionPending||(id==='folder'&&!el('artist').value);
+ for(const id of ['search','artist','folder','assigned-only'])el(id).disabled=!ready||running||actionPending||(id==='folder'&&!el('artist').value);
  el('scan').hidden=!scanning||previewPending;
  el('scan').removeAttribute('value');
  el('scan-detail').hidden=!scanning||previewPending;
@@ -143,7 +146,7 @@ function render(){
  renderTable();renderApplication();rememberView();
 }
 function renderTable(){
- const signature=JSON.stringify([current.id,current.topic_url,current.creator_folder,current.state,current.files,current.warnings,planJob()?.files,el('filter').value]);
+ const signature=JSON.stringify([current.id,current.topic_url,current.creator_folder,current.state,current.files,current.warnings,planJob()?.files,current.collage_coverage,planJob()?.collage_coverage,el('filter').value]);
  if(signature===tableSignature)return;
  tableSignature=signature;
  const outcomes=new Map((planJob()?.files||[]).map(f=>[f.source,f]));
@@ -153,7 +156,9 @@ function renderTable(){
  const toRecord=f=>f.would_record&&!recorded(f)&&!needsReview(f);
  const toMove=f=>['move','duplicate'].includes(f.action)&&!f.outcome?.moved&&!needsReview(f);
  el('metrics').replaceChildren();
- for(const [label,count] of [['Files',files.length],['Matched',files.filter(f=>f.telegram_status==='matched').length],['To move',files.filter(toMove).length],['To record',files.filter(toRecord).length],['Recorded',files.filter(recorded).length],['Needs review',files.filter(needsReview).length]]){
+ const coverage=Object.values(planJob()?.collage_coverage||current.collage_coverage||{});
+ const collageMetrics=coverage.length?[['Releases with collages',coverage.filter(r=>r.state==='present').length],['Releases missing collages',coverage.filter(r=>r.state==='missing').length],['Collage images',coverage.reduce((sum,r)=>sum+r.count,0)],...(coverage.some(r=>r.state==='unknown')?[['Collage status unknown',coverage.filter(r=>r.state==='unknown').length]]:[])]:[];
+ for(const [label,count] of [['Files',files.length],['Matched',files.filter(f=>f.telegram_status==='matched').length],['To move',files.filter(toMove).length],['To record',files.filter(toRecord).length],['Recorded',files.filter(recorded).length],['Needs review',files.filter(needsReview).length],...collageMetrics]){
   const box=node('div','','metric');box.append(node('strong',String(count)),node('span',label));el('metrics').append(box);
  }
  const filter=el('filter').value;
@@ -167,19 +172,21 @@ function renderTable(){
  for(const f of files){if(f.month&&archiveFile(f)){if(!months.has(f.month))months.set(f.month,[]);months.get(f.month).push(f)}}
  // Check the whole release before applying the table filter: unfinished files
  // must never be hidden by a completed release summary.
- const completeMonths=new Map([...months].filter(([,group])=>!previewRunning()&&group.every(f=>applicable(f)&&recorded(f)&&!needsReview(f)&&!toMove(f)&&!f.outcome?.error&&['complete','complete_with_warnings'].includes(imageResult(f).image_status))));
+ const completeMonths=new Map([...months].filter(([,group])=>!previewRunning()&&group.every(f=>applicable(f)&&recorded(f)&&!needsReview(f)&&!toMove(f)&&!f.outcome?.error&&(!f.outcome||f.outcome.state==='completed')&&(!f.storage_conversion_planned||f.outcome?.storage_state==='complete')&&['complete','complete_with_warnings'].includes(imageResult(f).image_status))));
  const rows=document.createDocumentFragment(),shownImageGroups=new Set(),shownMonths=new Set(),toggles=new Map();
  const focusedRelease=el('rows').contains(document.activeElement)?document.activeElement.dataset.releaseKey:null;
  function fileRow(f){
-  const row=node('tr',''),name=node('td',f.source),destination=node('td',f.destination||'Month needs review'),action=node('td','');
+  const row=node('tr',''),name=node('td',f.source),destination=node('td',f.outcome?.destination||f.destination||'Month needs review'),action=node('td','');
   const moved=['move','duplicate'].includes(f.action)&&f.outcome?.moved,skipped=f.outcome?.state==='needs_review';
   action.append(node('span',moved?(f.action==='duplicate'?'Duplicate removed':'Moved'):skipped?'Needs review':({duplicate:'Compare and remove duplicate',move:'Would move',keep:'Keep in place',conflict:'Conflict',review:'Needs review'})[f.action],'badge '+(moved?'moved':skipped?'review':f.action)));
   const phase=({checking_duplicates:'Comparing duplicate contents',pending:'Waiting',waiting:'Waiting for download',preparing:'Preparing release',extracting:'Extracting images',images:'Moving release images',moving:'Moving archives',recording:'Recording in history',moved:'Waiting for history',repair_download:'Downloading replacement',repair_backup:'Backing up incomplete original',repair_move:'Moving replacement',paused:'Paused',needs_review:'Skipped; other releases continue',completed:'Complete'})[f.outcome?.state];
   if(phase)action.append(node('small',phase));
+  if(f.storage_protected)action.append(node('small',`${f.storage_protected} release archive · format managed by its release workflow`));
+  else if(f.storage_conversion_planned&&!f.outcome?.storage_state)action.append(node('small','Storage format will be checked on Apply.'));
   if(f.reason)action.append(node('small',f.reason));
   if(f.outcome?.error){const details=node('details','');details.append(node('summary','Release error'),node('pre',cleanMessage(f.outcome.error)));action.append(details)}
   const match=node('td','');
-  match.append(node('span',({matched:'Name + size match',unmatched:'No name match',size_mismatch:'Size differs',size_unreadable:'Size needs review',ambiguous:'Multiple matches',pending:'Pending'})[f.telegram_status]||f.telegram_status,'badge '+f.telegram_status));
+  match.append(node('span',(f.storage_managed?'Recorded storage copy':({matched:'Name + size match',unmatched:'No name match',size_mismatch:'Size differs',size_unreadable:'Size needs review',ambiguous:'Multiple matches',pending:'Pending'})[f.telegram_status]||f.telegram_status),'badge '+f.telegram_status));
   if(f.telegram_name&&f.telegram_name!==f.filename)match.append(node('small',f.telegram_name));
   const localSize=node('td',(f.size/1048576).toFixed(1)+' MiB');localSize.append(node('small',f.size.toLocaleString()+' bytes'));
   const telegramSize=node('td',f.telegram_size||'Not read');if(f.telegram_size)telegramSize.append(node('small','Exact Telegram metadata'));
@@ -231,20 +238,23 @@ async function refresh(){
  finally{refreshPending=false}
 }
 function renderApplication(){
- const job=current.application&&sameChoice(current.application)?current.application:null,files=current.files||[],available=files.filter(applicable),pending=job&&['failed','stopped','interrupted'].includes(job.state),running=!!job&&appRunning(),review=job?.state==='completed'&&job.releases_review>0;
+ const job=current.application&&sameChoice(current.application)?current.application:null,files=current.files||[],available=files.filter(applicable),pending=job&&['failed','stopped','interrupted'].includes(job.state),running=!!job&&appRunning(),review=job?.state==='completed'&&(job.releases_review>0||job.collage_failed>0);
  const repairFiles=job?.repair_files||[];
  el('repair').hidden=running||!repairFiles.length||(!pending&&!review);el('repair').disabled=active()||actionPending;
  el('repair-hint').hidden=el('repair').hidden;
  el('repair-hint').textContent=repairFiles.map(f=>f.filename+' · '+(f.bytes_total/1e9).toFixed(2)+' GB').join(' · ')+' · Incomplete originals are backed up locally before replacement.';
  const fresh=available.every(f=>f.identity||f.version_download),matchesChoice=sameChoice(current);
- const extract=el('extract-images').checked,savedImages=available.filter(f=>f.image_status).length;
- const remaining=available.filter(f=>['move','duplicate'].includes(f.action)||!f.already_recorded||(extract&&!f.image_status));
+ const extract=el('extract-images').checked,createCollages=el('create-collages').checked,savedImages=available.filter(f=>f.image_status).length;
+ const remaining=available.filter(f=>['move','duplicate'].includes(f.action)||!f.already_recorded||(extract&&!f.image_status)||f.storage_conversion_planned||createCollages);
  const applied=planJob()?.state==='completed';
  el('apply-controls').hidden=el('preview-results').hidden||current.state!=='completed'||!available.length||!matchesChoice||!!pending||running||applied;
  el('apply').textContent=remaining.length?'Apply remaining work':'Already complete';
  el('apply').disabled=!ready||actionPending||active()||current.state!=='completed'||!remaining.length||!fresh||!matchesChoice||!!pending||applied;
  el('extract-images').disabled=running||actionPending;
+ el('create-collages').disabled=running||actionPending;
  el('apply-summary').textContent=!fresh?'Run a fresh preview before applying.':`${remaining.length} files need work · ${available.length-remaining.length} already complete · ${files.length-available.length} need review`;
+ const storageLabels={off:'Keep original',geometry:'Draco · preserve geometry',q24:'Draco · 24 bits; unsupported at 15 bits',q20:'Draco · 20 bits; unsupported at 15 bits',decode:'STL'};
+ el('apply-summary').textContent+=' · Storage: '+(storageLabels[current.storage_mode||'off']||'Keep original')+(current.storage_mode&&current.storage_mode!=='off'?' · Meshes are checked/converted only on Apply.':'');
  const versions=current.archive_versions||[];
  if(versions.length)el('apply-summary').textContent+=' · Preferred versions: larger complete upload, later upload on equal size. '+versions.map(v=>`${v.month}: ${(v.bytes_total/1e9).toFixed(2)} GB, ${v.download_files} downloads, ${v.backup_files} previous files kept in .previous_versions`).join(' · ');
  el('image-summary').textContent=extract?`${savedImages} files have saved image results · ${available.length-savedImages} without a saved result. Completed release extractions will be skipped.`:'Image extraction is off. Saved image results are retained.';
@@ -254,6 +264,8 @@ function renderApplication(){
  el('application-progress').hidden=!running;el('phase-progress').hidden=!running;el('phase-detail').hidden=!running;
  el('resume').hidden=!pending&&!review;el('resume').disabled=active()||actionPending;
  el('resume').textContent=review?'Retry skipped releases':'Resume organization';
+ el('resume-collages-label').hidden=el('resume').hidden;el('resume-collages').disabled=running||actionPending;
+ if(job&&el('resume-collages').dataset.job!==job.id){el('resume-collages').dataset.job=job.id;el('resume-collages').checked=job.create_collages===true;}
  el('organization-actions').hidden=el('repair').hidden&&el('resume').hidden;
  if(!job)return;
  el('image-warning-details').hidden=!job.warnings?.length;
@@ -269,24 +281,28 @@ function renderApplication(){
  el('application-progress').value=percent;
  el('application-percent').textContent=job.files_total?Math.floor(percent)+'% processed':running?'Preparing…':'0% processed';
  el('application-counts').textContent=`${job.files_done} / ${job.files_total} files recorded · ${job.moves_done} / ${job.moves_total} archives moved · ${job.releases_done} / ${job.releases_total} releases${job.releases_review?' · '+job.releases_review+' releases need review':''}`;
+ if(job.storage_summary?.before){const s=job.storage_summary;el('application-counts').textContent+=` · ${s.converted} meshes converted · ${s.kept} kept · Archives: ${(s.before/1048576).toFixed(1)} → ${(s.after/1048576).toFixed(1)} MiB`;}
+ if(job.create_collages&&job.collage_summary){const c=job.collage_summary;el('application-counts').textContent+=` · Collages: ${c.created||0} created, ${c.existing||0} existing kept, ${c.no_images||0} without images${c.failed?' · '+c.failed+' need retry':''}`;}
  const total=job.progress_total,done=job.progress_done||0;
- el('phase-title').textContent=({extracting:'Extracting release images',images:'Moving release images',repair_download:'Downloading missing archive parts',repair_backup:'Backing up incomplete archives',repair_move:'Moving repaired archives'})[job.phase]||'Current operation';
+ el('phase-title').textContent=({collage_indexing:'Reading collage images',collage_analysis:'Selecting collage images',collage_rendering:'Composing missing collage',collage_saving:'Saving missing collage',storage_verifying_inputs:'Verifying storage files',storage_listing:'Checking stored archive',storage_unpacking:'Unpacking for storage conversion',storage_converting_meshes:'Converting meshes for storage',storage_repacking:'Compressing storage archive',storage_verifying_archive:'Verifying storage archive',storage_moving:'Saving storage archive',extracting:'Extracting release images',images:'Moving release images',repair_download:'Downloading missing archive parts',repair_backup:'Backing up incomplete archives',repair_move:'Moving repaired archives'})[job.phase]||'Current operation';
  if(total>0)el('phase-progress').value=Math.min(100,100*done/total);else el('phase-progress').removeAttribute('value');
  const units=job.progress_unit==='bytes'&&total?`${(done/1048576).toFixed(1)} / ${(total/1048576).toFixed(1)} MiB`:job.progress_unit==='percent'&&total?Math.round(100*done/total)+'% checked':total?`${done} / ${total} files`:'';
- el('phase-detail').textContent=running?[units,job.phase==='extracting'&&job.images_total!=null?`${job.images_done} / ${job.images_total} images`:'',['images','repair_download','repair_backup','repair_move'].includes(job.phase)&&job.speed_bps!=null?(job.speed_bps/1e6).toFixed(1)+' MB/s':'',['extracting','repair_download'].includes(job.phase)&&job.elapsed_seconds!=null?Math.round(job.elapsed_seconds)+' seconds elapsed':''].filter(Boolean).join(' · '):'';
+ el('phase-detail').textContent=running?[units,job.phase==='extracting'&&job.images_total!=null?`${job.images_done} / ${job.images_total} images`:'',['images','repair_download','repair_backup','repair_move','storage_moving','storage_verifying_inputs'].includes(job.phase)&&job.speed_bps!=null?(job.speed_bps/1e6).toFixed(1)+' MB/s':'',['extracting','repair_download','storage_converting_meshes','storage_moving','storage_verifying_inputs'].includes(job.phase)&&job.elapsed_seconds!=null?Math.round(job.elapsed_seconds)+' seconds elapsed':''].filter(Boolean).join(' · '):'';
 }
 async function action(path,payload){
  actionPending=true;revision++;showError();render();
  try{acceptPlan(await api(path,payload));return true}catch(e){showError(e.message);return false}finally{actionPending=false;render()}
 }
-el('apply').onclick=()=>action('/api/organizer/apply',{plan_id:current.id,extract_images:el('extract-images').checked});
-el('repair').onclick=()=>action('/api/organizer/repair',{job_id:current.application.id});
-el('resume').onclick=()=>action('/api/organizer/resume',{job_id:current.application.id});
+el('apply').onclick=()=>action('/api/organizer/apply',{plan_id:current.id,extract_images:el('extract-images').checked,create_collages:el('create-collages').checked});
+el('repair').onclick=()=>action('/api/organizer/repair',{job_id:current.application.id,create_collages:el('resume-collages').checked});
+el('resume').onclick=()=>action('/api/organizer/resume',{job_id:current.application.id,create_collages:el('resume-collages').checked});
 el('search').oninput=artists;
+el('assigned-only').onchange=()=>{followingJobId=null;artists()};
 el('artist').onchange=()=>{followingJobId=null;suggest();render()};
 el('folder').onchange=()=>{followingJobId=null;el('folder-hint').textContent=el('folder').value?'Manually selected folder.':'Choose an existing folder for this artist.';render()};
 el('filter').onchange=render;
 el('extract-images').onchange=render;
+el('create-collages').onchange=render;
 el('preview').onclick=async()=>{
  const choice={dry_run:true,topic_url:el('artist').value,creator_folder:el('folder').value};
  previewPending=true;previewPlanId=null;previewChoice=choiceKey();followingJobId=null;

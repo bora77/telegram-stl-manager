@@ -1,0 +1,169 @@
+"""Opt-in Auto-fill collage sets; existing images and drafts are preserved."""
+from contextlib import ExitStack
+import fcntl
+import json
+import re
+from pathlib import Path
+import time
+import uuid
+from app.collages import CollageStore,collage_filename,collage_title
+from app.collage_auto import execute as suggest
+from app.file_delivery import deliver,release_lock,digest
+
+class MissingCollageStore(CollageStore):
+    def deliver_export(self,output,release,job,progress,phase):
+        # Organizer automation never replaces even a previously known collage.
+        with self.db() as db:row=db.execute('SELECT revision FROM selections WHERE release_id=?',(release['id'],)).fetchone()
+        if not row or row[0]!=self.organizer_revision:raise ValueError('The manual collage draft changed; automatic save was skipped.')
+        return deliver(output,release['base'],release['folder'],release['month'],job['filename'],progress,phase,release_directory=release['month'])
+
+def existing(directory,folder,month):
+    if directory.is_symlink():raise ValueError('Collage release directory is a symbolic link.')
+    if (directory/'.collage-set.json').exists():return True
+    stem=Path(collage_filename({'folder':folder,'month':month})).stem.casefold()
+    if not directory.is_dir():return False
+    return any(p.suffix.lower() in ('.jpg','.jpeg','.png','.webp') and
+               (p.stem.casefold()==stem or p.stem.casefold().startswith(stem+'-') or 'collage' in p.stem.casefold())
+               for p in directory.iterdir() if p.is_file() or p.is_symlink())
+
+def coverage(plan, months=None):
+    """Snapshot directory metadata during work, never rescan the NAS on polling."""
+    from app.collage_sets import read
+    folder=plan['creator_folder'];base=Path(plan['base'])/folder
+    if months is None:
+        records=plan.get('files',[]) or [r for g in plan.get('groups',[]) for r in g['records']]
+        months={r.get('release_directory') or r.get('month') for r in records if r.get('month')}
+    result=plan.setdefault('collage_coverage',{})
+    for month in months:
+        try:
+            directory=base/month
+            if directory.is_symlink():raise ValueError('Symbolic link')
+            manifest=read(directory)
+            if manifest:
+                count=sum((directory/f['filename']).is_file() and not (directory/f['filename']).is_symlink() and (directory/f['filename']).stat().st_size==f['size'] for f in manifest['files'])
+                state='present' if count==len(manifest['files']) else 'missing'
+            else:
+                stem=Path(collage_filename({'folder':folder,'month':month})).stem.casefold()
+                count=sum(p.is_file() and not p.is_symlink() and p.suffix.lower() in ('.jpg','.jpeg','.png','.webp') and
+                          (p.stem.casefold()==stem or p.stem.casefold().startswith(stem+'-') or 'collage' in p.stem.casefold())
+                          for p in directory.iterdir()) if directory.is_dir() else 0
+                state='present' if count else 'missing'
+            result[month]={'state':state,'count':count}
+        except (OSError,ValueError,TypeError,KeyError):result[month]={'state':'unknown','count':0}
+    return result
+
+def create_missing(worker,month):
+    worker.check();folder=worker.job['creator_folder'];base=Path(worker.job['base'])
+    if Path(worker.store.config()['download_directory']).resolve()!=base.resolve():raise ValueError('Storage folder changed; collage creation deferred.')
+    directory=base/folder/month
+    results=worker.job.setdefault('collage_results',{});entry=results.setdefault(month,{})
+    collages=MissingCollageStore(worker.store)
+    with release_lock(worker.store.root,base,folder,month,worker.stopped):
+        # A partial set owned by this job may be continued; never replace user work.
+        owned=entry.get('exports',{})
+        partial=bool(owned) and entry.get('state')!='created' and not (directory/'.collage-set.json').exists()
+        if existing(directory,folder,month) and not partial:
+            own=None
+            if entry.get('export_id'):
+                try:own=collages.export_status(entry['export_id'])
+                except ValueError:pass
+            if own and own['state']=='completed' and (directory/own['filename']).is_file() and digest(directory/own['filename'])==own['sha256']:
+                entry.update(state='created',filename=own['filename'],message='Automatic collage already saved.')
+            else:entry.update(state='existing',message='Existing collage or saved collage set kept.')
+            worker.save();return
+        images=directory/'release_images'
+        if not images.is_dir() or images.is_symlink():entry.update(state='no_images',message='No release_images folder available.');worker.save();return
+        worker.progress('collage_indexing','Reading release images · '+month,None,None,'images')
+        opened=collages.index(folder,month);ids=[r['id'] for r in opened['images'] if not r['reason']]
+        if not ids:entry.update(state='no_images',message='No readable release images.');worker.save();return
+        # Do not silently finish or replace someone else's manual editor draft.
+        if opened['revision'] and opened['revision']!=entry.get('draft_revision'):
+            entry.update(state='draft',message='Existing manual collage draft kept; finish it in the editor.');worker.save();return
+        with (collages.cache/'auto-worker.lock').open('a') as lock:
+            try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            except BlockingIOError:raise ValueError('Auto-fill is busy; retry missing collages later.')
+            job={'id':uuid.uuid4().hex,'release_id':opened['release']['id'],'image_ids':ids,'seed':0,'state':'running','done':0,'total':len(ids),'message':'Reading image sources…'}
+            suggest(collages,job,worker.stopped,lambda j:worker.progress('collage_analysis',j['message']+' · '+month,j['done'],j['total'],'images'))
+        worker.check()
+        if job['state']!='complete':raise ValueError(job['message'])
+        cards=entry.get('cards') or job['result']['cards']
+        if not cards:raise ValueError('Auto-fill could not select an image.')
+        drafts=[];used=set()
+        for card in cards:
+            name=re.sub(r'[\x00-\x1f\x7f]',' ',card['name'])[:70]
+            base_name=name;counter=2
+            while name.casefold() in used:name=base_name+' '+str(counter);counter+=1
+            used.add(name.casefold())
+            draft={'images':card['images'],'labels':card['labels'],'layout':card['layout'],'shape':'square','theme':'dark',
+                   'title':(collage_title(folder,month)+' · '+name)[:120]}
+            drafts.append({**card,'name':name,'draft':draft})
+        entry['cards']=cards
+        payload={**drafts[0]['draft'],'release_id':opened['release']['id'],'revision':opened['revision'],
+                 'cards':drafts,'active_card':drafts[0]['id']}
+        with ExitStack() as stack:
+            operation=stack.enter_context((collages.cache/'operation.lock').open('a'));fcntl.flock(operation,fcntl.LOCK_EX)
+            with collages.db() as db:active=[r[0] for r in db.execute("SELECT id FROM exports WHERE state IN ('queued','rendering','saving')")]
+            for export_id in active:
+                status=collages.export_status(export_id)
+                if export_id not in {entry.get('export_id'),*owned.values()} and status['state'] in ('queued','rendering','saving'):raise ValueError('A collage export is active; retry missing collages later.')
+            lock=stack.enter_context((collages.cache/'worker.lock').open('a'))
+            try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            except BlockingIOError:raise ValueError('A collage export is active; retry missing collages later.')
+            if existing(directory,folder,month) and not partial:entry.update(state='existing',message='Existing collage kept.');worker.save();return
+            entry['draft_revision']=collages.save_selection(payload)['revision'];collages.organizer_revision=entry['draft_revision'];worker.save()
+            update=collages.update_export
+            def progress(export_id,**values):
+                update(export_id,**values)
+                if values.get('state')!='failed':worker.progress('collage_saving',values.get('message','Saving collage')+' · '+month,values.get('done'),values.get('total'),'bytes')
+            collages.update_export=progress
+            export_ids=[]
+            for index,card in enumerate(drafts):
+                worker.check()
+                worker.progress('collage_rendering',f'Collage {index+1}/{len(drafts)} · '+card['name']+' · '+month,index,len(drafts),'collages')
+                previous=owned.get(card['id'])
+                if previous:
+                    saved=collages.export_status(previous)
+                    if saved['state']=='completed':
+                        target=directory/saved['filename']
+                        if not target.is_file() or digest(target)!=saved['sha256']:raise ValueError('A previously generated collage changed; review it in the editor.')
+                        export_ids.append(previous);continue
+                options={**card['draft'],'release_id':opened['release']['id']}
+                if len(drafts)>1 or card['kind']=='model':options.update(card_name=card['name'],card_kind=card['kind'])
+                preview=collages.preview(options);worker.check()
+                export_id=uuid.uuid4().hex
+                with collages.db() as db:
+                    if previous:db.execute("UPDATE exports SET state='interrupted',message='Replaced by organizer retry.' WHERE id=? AND state IN ('queued','rendering','saving')",(previous,))
+                    db.execute('INSERT INTO exports(id,release_id,preview_id,filename,state,message,phase,done,heartbeat,created) VALUES(?,?,?,?,?,?,?,?,?,?)',
+                               (export_id,opened['release']['id'],preview['id'],preview['filename'],'queued','Creating missing organizer collage.','preparing',0,time.time(),time.time()))
+                owned[card['id']]=export_id
+                entry.update(exports=owned,export_id=export_id,state='saving',selected_images=len({i for c in cards for i in c['images']}),review_suggested=bool(job['result']['uncertain']));worker.save()
+                collages.run_export(export_id);worker.check()
+                exported=collages.export_status(export_id)
+                if exported['state']!='completed':raise ValueError(exported['message'])
+                export_ids.append(export_id)
+            from app.collage_sets import finalize
+            finalize(collages,{'release_id':opened['release']['id'],'export_ids':export_ids},release_locked=True)
+            entry.update(state='created',collage_count=len(export_ids),message=f'{len(export_ids)} square collage(s) created.')
+            worker.save()
+
+def generate_ready(worker):
+    if not worker.job.get('create_collages'):return
+    groups={}
+    for group in worker.job['groups']:groups.setdefault(group.get('release_directory',group['month']),[]).append(group)
+    seen=getattr(worker,'_collage_seen',set());worker._collage_seen=seen
+    for month,archives in sorted(groups.items()):
+        if month in seen or any(g['state']!='completed' for g in archives):continue
+        worker.check();seen.add(month)
+        try:create_missing(worker,month)
+        except Exception as error:
+            worker.check() # Stop/mount loss must pause the operation.
+            worker.job.setdefault('collage_results',{}).setdefault(month,{}).update(state='failed',message=str(error))
+            worker.save()
+        coverage(worker.job,[month])
+    values=list(worker.job.get('collage_results',{}).values())
+    summary={name:sum(v.get('state')==name for v in values) for name in ('created','existing','draft','no_images','failed')}
+    summary['created']=sum(v.get('collage_count',1) for v in values if v.get('state')=='created')
+    worker.job['collage_summary']=summary
+    worker.job['collage_failed']=summary['failed']
+    worker.job['collage_warnings']=[month+': '+entry['message'] for month,entry in worker.job.get('collage_results',{}).items() if entry.get('state') in ('failed','draft','no_images')]
+    worker.save()

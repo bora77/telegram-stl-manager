@@ -2,7 +2,7 @@
 const $=id=>document.getElementById(id);let state=null,busy=false;
 async function call(action,payload){const r=await fetch('/api/setup'+(action?'/'+action:''),{cache:'no-store',...(payload?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)}:{})});const d=await r.json();if(!r.ok)throw Object.assign(Error(d.error||'Setup failed'),{code:d.code});return d}
 function message(value,error=false){const target=state?.setup_required&&step===1?$('setup-share-message'):$('setup-message');target.textContent=value;target.style.color=error?'#a12632':''}
-const titles=['Telegram & artists','Download location','Preferences','Review & finish'];
+const titles=['Telegram & artists','Storage settings','Preferences','Review & finish'];
 let step=Math.max(0,['#setup-account','#setup-storage','#setup-preferences','#setup-finish'].indexOf(location.hash)),baseline=null,reachable=false,finishing=false;
 const hashes=['#setup-account','#setup-storage','#setup-preferences','#setup-finish'];
 function snapshot(){return JSON.stringify([...document.querySelectorAll('.configuration-content input,.configuration-content select')].filter(el=>el.id==='folder'||el.id==='storage-kind'||el.id==='mmf-beta-enabled'||el.id==='release-pad-destination'||el.closest('[data-setup-step="2"]')&&!el.closest('#mmf-account,#gumroad-account,#release-pad-picker')&&el.id!=='completion-sound').map(el=>[el.id||el.dataset.dc,el.type==='checkbox'?el.checked:el.value]));}
@@ -80,7 +80,7 @@ document.addEventListener('DOMContentLoaded',()=>{$('setup-share-form').onsubmit
   path=path.replace(/^(\\\\)[^\\]+/,(_,prefix)=>prefix+ip);
  }
  button.disabled=true;report('Finding the NAS and connecting to the network share…');
- try{await call('share',{path,username:$('setup-share-user').value,password:password.value,domain:$('setup-share-domain').value});password.value='';report('Connected. Download location saved. Reloading settings…');location.reload()}
+ try{await call('share',{path,username:$('setup-share-user').value,password:password.value,domain:$('setup-share-domain').value});password.value='';report('Connected. Storage settings saved. Reloading settings…');location.reload()}
  catch(e){report(e.message,true);if(e.code==='nas_resolution_required'){$('setup-share-ip-panel').hidden=false;$('setup-share-ip').focus()}status.scrollIntoView({block:'nearest',behavior:'smooth'})}
  finally{button.disabled=false}
 };$('setup-share-path').addEventListener('input',()=>{$('setup-share-ip-panel').hidden=true;$('setup-share-ip').value=''});});

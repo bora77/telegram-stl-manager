@@ -9,7 +9,7 @@ from app.release_images import command, listing, safe_component, member_path, sp
 
 VOLUME_BYTES=4000*1024*1024  # 7-Zip's 4000M (MiB) volume size.
 COMPRESSION_LEVEL=7
-POLICY_VERSION=9
+POLICY_VERSION=10
 
 
 def is_metadata_file(name):
@@ -26,7 +26,7 @@ def archive_name(filename):
     return safe_component(stem)+'.7z'
 
 
-def repack(source,work,identity,progress=lambda *args:None,stopped=lambda:False,*,volume_bytes=VOLUME_BYTES,compression_level=COMPRESSION_LEVEL,sources=None,release_name=None,stl_cleaner="off",cotton_level=0,cotton_directory="",cleaner_progress=None,release_images=None,compression_threads=0,metadata_privacy=True,metadata_progress=None,pdf_progress=None):
+def repack(source,work,identity,progress=lambda *args:None,stopped=lambda:False,*,volume_bytes=VOLUME_BYTES,compression_level=COMPRESSION_LEVEL,sources=None,release_name=None,stl_cleaner="off",cotton_level=0,cotton_directory="",cleaner_progress=None,release_images=None,compression_threads=0,metadata_privacy=True,metadata_progress=None,pdf_progress=None,draco_mode='off',draco_progress=None,storage_only=False):
     if type(compression_level) is not int or compression_level not in (0,1,3,5,7,9):raise ValueError('Invalid compression level.')
     if type(compression_threads) is not int or not 0<=compression_threads<=256:raise ValueError('Invalid compression thread count.')
     threading_option='-mmt='+('on' if compression_threads==0 else str(compression_threads))
@@ -34,6 +34,8 @@ def repack(source,work,identity,progress=lambda *args:None,stopped=lambda:False,
     if type(volume_bytes) is not int or volume_bytes<=0:raise ValueError('Invalid volume size.')
     if stl_cleaner not in ('off','delicates','cotton'):raise ValueError('Unknown STL cleaner.')
     cleaner_policy={'mode':stl_cleaner,'cotton_level':cotton_level if stl_cleaner=='cotton' else None}
+    from app.draco_conversion import policy,convert_members
+    draco_policy=policy(draco_mode,Path(__file__).resolve().parent.parent)
     executable=None
     if stl_cleaner=='cotton':
         from app.stl_cleaner import cotton_executable
@@ -59,7 +61,7 @@ def repack(source,work,identity,progress=lambda *args:None,stopped=lambda:False,
                 if path.is_symlink() or not path.is_file() or path.stat().st_size!=item['size'] or digest(path)!=item['sha256']:break
                 outputs.append(path)
             else:
-                if outputs:return outputs
+                if outputs and saved.get('storage_only',False)==storage_only and saved.get('draco_policy',{'mode':'off'})==draco_policy:return outputs
     if stopped():raise ExtractionError('Stopped before repackaging; source retained.')
     with tempfile.TemporaryDirectory(prefix='repack-',dir=work) as temporary:
         temporary=Path(temporary);members=temporary/'members';members.mkdir();output=temporary/'packed';output.mkdir()
@@ -71,7 +73,7 @@ def repack(source,work,identity,progress=lambda *args:None,stopped=lambda:False,
             prefixes.add(prefix.casefold());target_members=members/prefix;target_members.mkdir(parents=True,exist_ok=True)
             original=Path(spec['path']).resolve(strict=True)
             if not is_archive(original.name):
-                if is_metadata_file(original.name):
+                if not storage_only and is_metadata_file(original.name):
                     removed.append(original.name);continue
                 if stopped():raise ExtractionError('Packaging stopped; source retained.')
                 target=target_members/safe_component(original.name)
@@ -86,8 +88,9 @@ def repack(source,work,identity,progress=lambda *args:None,stopped=lambda:False,
                     if any(not any(e['name'].startswith(prefix.rstrip('/')+'/') for e in entries) for prefix in allowed):
                         raise ExtractionError('A selected source is missing from the downloaded repack; preparation stopped.')
                     entries=[e for e in entries if any(e['name'].startswith(prefix.rstrip('/')+'/') for prefix in allowed)]
-                removed.extend({'source':str(spec['path']),'name':e['name']} for e in entries if is_metadata_file(e['name']))
-                entries=[e for e in entries if not is_metadata_file(e['name'])]
+                if not storage_only:
+                    removed.extend({'source':str(spec['path']),'name':e['name']} for e in entries if is_metadata_file(e['name']))
+                    entries=[e for e in entries if not is_metadata_file(e['name'])]
                 if not entries:continue
                 total=sum(e['size'] for e in entries);release_total+=total
                 if len(all_entries)+len(entries)>100000 or release_total>500*1024**3:raise ExtractionError('Release exceeds the local repackaging limit.')
@@ -122,7 +125,7 @@ def repack(source,work,identity,progress=lambda *args:None,stopped=lambda:False,
             all_entries[member]=image['size']
         if not all_entries:raise ExtractionError('No release files remain after removing operating-system metadata; source retained.')
         from app.mmf_pdf import clean_pdf
-        pdf_names=[name for name in all_entries if Path(name).suffix.lower()=='.pdf']
+        pdf_names=[] if storage_only else [name for name in all_entries if Path(name).suffix.lower()=='.pdf']
         for index,member_name in enumerate(pdf_names):
             if stopped():raise ExtractionError('Stopped before PDF processing; source retained.')
             progress('processing_pdfs',int(100*index/len(pdf_names)))
@@ -169,6 +172,13 @@ def repack(source,work,identity,progress=lambda *args:None,stopped=lambda:False,
                 except Exception as error:raise ExtractionError('STL cleaning failed for '+member_name+': '+str(error)) from error
                 all_entries[member_name]=path.stat().st_size
                 cleaned.append({'name':member_name,'before':before,'after':{'size':path.stat().st_size,'sha256':digest(path)},**result})
+        conversion=convert_members(members,all_entries,draco_mode,Path(__file__).resolve().parent.parent,stopped,
+                                   draco_progress or (lambda name,index,total,seconds:progress('converting_meshes',int(100*index/max(1,total)))))
+        if draco_mode!='off':
+            conversion['nested_archives_unchanged']=[n for n in all_entries if is_archive(Path(n).name)]
+        if storage_only and not conversion['converted']:
+            staged=work/'repack.json.tmp';staged.write_text(json.dumps({'storage_only':True,'unchanged':True,'draco':conversion,'outputs':[]}));staged.replace(receipt)
+            return [source]
         progress('repacking',0)
         command(['a','-t7z','-mx='+str(compression_level),threading_option,'-ms=off','-mtc=off','-mta=off','-mtm=off','-bsp1','-bb0','-v'+str(volume_bytes)+'b','--',str(output/name),'.'],temporary,stopped,percent=lambda n:progress('repacking',n),timeout=14400,cwd=members)
         parts=sorted(output.iterdir())
@@ -182,5 +192,6 @@ def repack(source,work,identity,progress=lambda *args:None,stopped=lambda:False,
         for path in parts:
             checksum=digest(path);target=work/path.name;path.replace(target);outputs.append(target);records.append({'name':target.name,'size':target.stat().st_size,'sha256':checksum})
         state={'metadata_privacy':metadata_privacy,'privacy':privacy,'release_images':image_receipts,'stl_cleaner':cleaner_policy,'cleaned_stls':cleaned,'pdfs':pdfs,'removed_metadata':removed,'name':name,'compression_level':compression_level,'policy_version':POLICY_VERSION,'volume_bytes':volume_bytes,'identity':identity,'outputs':records}
+        state.update(draco_policy=draco_policy,draco=conversion,storage_only=storage_only)
         staged=work/'repack.json.tmp';staged.write_text(json.dumps(state));staged.replace(receipt)
         return outputs

@@ -177,7 +177,11 @@ class Worker:
                     if row['filename'] not in names and key(row['filename'])[0]==group_key:
                         companions.append(row);names.add(row['filename'])
                 first=min(names,key=lambda name:key(name)[1])
-            if key(first)[1]>1:raise ExtractionError('First archive volume is missing; all downloaded parts were kept locally.')
+            if key(first)[1]>1:
+                from app.release_images import standalone_rar
+                independent=(len(records)==1 and not companions and first.lower().endswith('.rar')
+                             and standalone_rar(records[0]['staged'],STATE/'staging',self.stopped))
+                if not independent:raise ExtractionError('First archive volume is missing; all downloaded parts were kept locally.')
             image_destination=Path(self.run['download_directory'])/sub['creator_folder']/existing_release_directory(Path(self.run['download_directory'])/sub['creator_folder'],month)/'release_images'
             archives=[{'filename':r['filename'],'size':r['staged'].stat().st_size} for r in records]
             archives.extend({'filename':r['filename'],'size':r['bytes_total']} for r in companions)
@@ -219,10 +223,40 @@ class Worker:
             self.history.record_image_extraction(sub['topic_url'],archives,manifest,image_destination,
                                                  warnings=saved['warnings'] if saved else ())
             delivered=[]
-            for record in records:
-                result=self.move_one(record['staged'],sub,month,record['filename'])
-                delivered.append(dict(result,id=record['id']))
+            config=self.run.get('config') or self.store.config()
+            mode=config.get('release_draco_mode','off');storage_work=None
+            if mode!='off' and companions:
+                self.warn('Storage conversion skipped for '+first+': previously stored companion parts were retained unchanged.')
+                mode='off'
+            if mode!='off':
+                from app.storage_conversion import prepare
+                identity=hashlib.sha256(json.dumps([[r['source_message_id'],json.loads(r['receipt'].read_text())['sha256']] for r in records]+[mode],sort_keys=True).encode()).hexdigest()
+                storage_work=STATE/'storage'/identity;storage_work.mkdir(parents=True,exist_ok=True)
+                def storage_progress(**values):
+                    self.update('extracting',values.get('message','Preparing final storage copy')+' · '+first,storage_progress=values,current_creator=sub['creator'])
+                with tempfile.TemporaryDirectory(prefix='storage-inputs-',dir=STATE/'staging') as temporary:
+                    inputs=Path(temporary)
+                    for record in records:os.link(record['staged'],inputs/record['filename'])
+                    for companion in companions:self.stage_completed_part(companion,inputs,sub,month)
+                    outputs,report=prepare(inputs/first,storage_work,identity,mode,config,storage_progress,self.stopped)
+                    if report['converted']:
+                        stored=[self.move_one(output,sub,month,output.name) for output in outputs]
+                        receipt={'identity':identity,'mode':mode,'outputs':stored,'conversion':report,'sources':archives}
+                        for record in records:
+                            original=json.loads(record['receipt'].read_text())
+                            if record['staged'].stat().st_size!=original['size'] or digest(record['staged'])!=original['sha256']:raise ExtractionError('Source archive changed during storage conversion; local originals retained.')
+                            delivered.append({'id':record['id'],'destination':stored[0]['destination'],'size':original['size'],'sha256':original['sha256'],
+                                              'move_seconds':sum(o['move_seconds'] for o in stored),'move_average_bps':stored[-1]['move_average_bps'],'storage_receipt':receipt})
+                        self.history.record_image_extraction(sub['topic_url'],[{'filename':Path(o['destination']).name,'size':o['size']} for o in stored],manifest,image_destination)
+                    for skipped in report['skipped']:self.warn(skipped['name']+': '+skipped['reason'])
+                    if report.get('nested_archives_unchanged'):self.warn(first+': nested archives retained without mesh conversion.')
+                self.update('extracting','Storage preparation complete.',storage_progress=None)
+            if not delivered:
+                for record in records:
+                    result=self.move_one(record['staged'],sub,month,record['filename'])
+                    delivered.append(dict(result,id=record['id']))
             self.history.complete_release(delivered,manifest,image_destination)
+            if storage_work:shutil.rmtree(storage_work,ignore_errors=True)
             # No volume is removed before the entire release commits together.
             for record in records:
                 record['staged'].unlink();record['receipt'].unlink();record['staged'].parent.rmdir()
@@ -230,10 +264,11 @@ class Worker:
             self.pause(records,error)
             raise
     def stage_completed_part(self,row,inputs,sub,month):
+        if row.get('storage_receipt'):raise ExtractionError('This older archive part was converted for storage. Redownload the complete original archive set to repair it; stored files were kept.')
         base=Path(self.run['download_directory']);mount_identity(base)
         filename=row['filename']
         if Path(filename).name!=filename or filename in ('.','..'):raise ExtractionError('Invalid saved archive part name.')
-        source=base/sub['creator_folder']/month/filename
+        source=base/sub['creator_folder']/existing_release_directory(base/sub['creator_folder'],month)/filename
         if str(source)!=row['original_destination'] or any(path.is_symlink() for path in (source,*source.parents)):
             raise ExtractionError('Previously downloaded archive part needs review at its recorded destination: '+filename)
         imported_without_hash=row.get('origin')=='organizer' and row['sha256'] is None

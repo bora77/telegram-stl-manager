@@ -23,6 +23,21 @@ ROOT = Path(__file__).resolve().parent.parent
 ACTIVE = ('starting', 'scanning', 'applying')
 
 
+def worker_busy(store):
+    """Minimal activity probe; other queues never evaluate organizer results."""
+    with (store.root/'data/organizer-worker.lock').open('a') as lock:
+        try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError:return True
+    # Cover the brief interval between starting a subprocess and its worker lock.
+    for name in ('organizer-plan.json','organizer-apply.json'):
+        try:
+            data=json.loads((store.root/'data'/name).read_text())
+            stamp=data.get('heartbeat')
+            if data.get('state')=='starting' and type(stamp) in (int,float) and time.time()-stamp<15:return True
+        except (OSError,ValueError,TypeError,AttributeError):continue
+    return False
+
+
 def inventory(folder):
     """Inspect immediate files and dated release folders; never create anything."""
     folder = Path(folder)
@@ -261,7 +276,7 @@ class Organizer:
                     'heartbeat': time.time(), 'started_at': datetime.now(timezone.utc).isoformat(),
                     'backend':'cli','message': 'Reading exact Telegram filenames and sizes.'}
             config=self.store.config();plan['storage_mode']=config.get('release_draco_mode','off')
-            plan['storage_config']={k:v for k,v in config.items() if k in ('release_volume_mib','release_compression_level','release_compression_threads')}
+            plan['storage_config']={k:v for k,v in config.items() if k in ('release_volume_mib','release_compression_level','release_compression_threads','storage_naming_template')}
             self.store.atomic_write(self.path, plan)
             (self.root / 'data/organizer-stop').unlink(missing_ok=True)
             with (self.root / 'data/organizer.log').open('ab') as log:

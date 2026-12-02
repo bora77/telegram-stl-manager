@@ -38,7 +38,13 @@ def annotate(plan,history):
                     storage_receipt=receipt,storage_origins=saved['origins'],telegram_status='matched',already_recorded=True,would_record=False,
                     match_kind='Verified stored representation',telegram_name='Stored copy of recorded Telegram files',telegram_size='Recorded source',
                     image_status=row['image_status'],image_count=row['image_count'],images_extracted_at=row['images_extracted_at'])
-    for file in plan.get('files',[]):file['storage_conversion_planned']=file.get('telegram_status')=='matched' and pending_conversion(file,plan.get('storage_mode','off'))
+    from app.storage_naming import filename
+    for file in plan.get('files',[]):
+        file['storage_conversion_planned']=file.get('telegram_status')=='matched' and pending_conversion(file,plan.get('storage_mode','off'))
+        file.pop('storage_naming_error',None)
+        try:file['storage_target_name']=filename(file['filename'],plan['creator_folder'],file.get('month'),plan.get('storage_config',{}),release=file.get('release_directory') or '')
+        except ValueError as error:file['storage_target_name']=file['filename'];file['storage_naming_error']=str(error)
+        file['storage_rename_planned']=bool(file.get('month') and file.get('telegram_status')=='matched' and not file.get('storage_protected') and file['storage_target_name']!=file['filename'])
 
 def pending_conversion(file,mode):
     if mode=='off' or file.get('storage_protected'):return False
@@ -49,7 +55,7 @@ def pending_conversion(file,mode):
 def stored_groups(plan,include_complete=False):
     groups={};mode=plan.get('storage_mode','off')
     for record in plan.get('files',[]):
-        if not record.get('storage_managed') or (not include_complete and not pending_conversion(record,mode) and record.get('image_status')):continue
+        if not record.get('storage_managed') or (not include_complete and not record.get('storage_rename_planned') and not pending_conversion(record,mode) and record.get('image_status')):continue
         key=record['month']+'/stored:'+record['storage_identity']
         group=groups.setdefault(key,{'key':key,'month':record['month'],'release_directory':record['release_directory'],'records':[],'state':'pending','storage_only':True,'storage_origins':record['storage_origins']})
         group['records'].append(json.loads(json.dumps(record)))
@@ -61,12 +67,18 @@ def stored_groups(plan,include_complete=False):
 
 def apply(worker,group,pinned,work,images):
     mode=worker.job.get('storage_mode','off')
-    if mode=='off':return
+    config=worker.job.get('storage_config',{})
+    naming=config.get('storage_naming_template','')
+    if mode=='off' and not naming:return
     if any(r.get('storage_protected') for r in group['records']):return
-    if group.get('storage_only') and not pending_conversion(group['records'][0],mode):return
+    conversion_needed=mode!='off' and (not group.get('storage_only') or pending_conversion(group['records'][0],mode))
+    if not conversion_needed and not naming:return
+    if any(r.get('storage_naming_error') for r in group['records']):raise ValueError(next(r['storage_naming_error'] for r in group['records'] if r.get('storage_naming_error')))
     if group.get('storage_error'):raise ValueError(group['storage_error'])
     state=group.setdefault('storage',{})
     directory=group.get('release_directory',group['month'])
+    from app.storage_naming import filename
+    if not state.get('committed') and not conversion_needed and all(filename(r['filename'],worker.job['creator_folder'],group['month'],config,release=directory)==r['filename'] for r in group['records']):return
     def checksum(relative,size,label):
         value=hashlib.sha256();done=0;started=time.monotonic()
         fd,name=pinned.parent(relative)
@@ -109,27 +121,36 @@ def apply(worker,group,pinned,work,images):
         if pinned.info(relative)!=current:raise ValueError('Organized source changed during verification.')
         inputs.append({'relative':relative,'size':record['size'],'sha256':source_hash})
         record['storage_source_sha256']=source_hash
-    identity=hashlib.sha256(json.dumps([worker.job['topic_url'],inputs,mode],sort_keys=True).encode()).hexdigest()
-    outputs,report=prepare(pinned.path/inputs[0]['relative'],work/'storage',identity,mode,worker.job.get('storage_config',{}),progress,worker.stopped)
-    if report['converted']:
+    identity=hashlib.sha256(json.dumps([worker.job['topic_url'],inputs,mode,naming],sort_keys=True).encode()).hexdigest()
+    if conversion_needed:outputs,report=prepare(pinned.path/inputs[0]['relative'],work/'storage',identity,mode,config,progress,worker.stopped)
+    else:outputs=[];report={'converted':[],'skipped':[]}
+    if not report['converted']:outputs=[pinned.path/i['relative'] for i in inputs]
+    from app.storage_naming import names as storage_names
+    target_names=storage_names(outputs,worker.job['creator_folder'],group['month'],config,release=directory)
+    if report['converted'] or any(p.name!=name for p,name in zip(outputs,target_names)):
         stored=[]
-        for output in outputs:
+        for output,target_name in zip(outputs,target_names):
             started=time.monotonic()
             def moving(n,total):
                 seconds=time.monotonic()-started
                 progress(phase='moving',message='Saving '+output.name,bytes=n,total=total,seconds=seconds,speed_bps=n/max(seconds,.001))
-            path,size,output_hash=deliver(output,worker.job['base'],worker.job['creator_folder'],group['month'],output.name,
+            from app.storage_naming import deliver_stored
+            delivery=deliver if report['converted'] else deliver_stored
+            path,size,output_hash=delivery(output,worker.job['base'],worker.job['creator_folder'],group['month'],target_name,
                                        moving,release_directory=directory)
-            stored.append({'destination':str(path),'size':size,'sha256':output_hash})
+            old_outputs=group['records'][0].get('storage_receipt',{}).get('outputs',[])
+            source_name=next((o.get('source_filename',output.name) for o in old_outputs if o['destination']==str(output)),output.name)
+            stored.append({'destination':str(path),'size':size,'sha256':output_hash,**({'source_filename':source_name} if not report['converted'] else {})})
     else:stored=[{'destination':str(pinned.path/i['relative']),'size':i['size'],'sha256':i['sha256']} for i in inputs]
     origins=group.get('storage_origins') or group['records']
-    receipt={'identity':identity,'mode':mode,'outputs':stored,'conversion':report,'sources':[{'filename':r['filename'],'size':r['size'],'source_message_ids':r['source_message_ids']} for r in origins]}
+    old=group['records'][0].get('storage_receipt',{})
+    receipt={'identity':identity,'mode':mode if conversion_needed else old.get('mode','off'),'outputs':stored,'conversion':report if conversion_needed else old.get('conversion',report),'naming_template':naming,'sources':[{'filename':r['filename'],'size':r['size'],'source_message_ids':r['source_message_ids']} for r in origins]}
     state.update(inputs=inputs,receipt=receipt,state='delivered');worker.save()
     worker.store.history.record_storage(worker.job,origins,receipt)
     if images is not None:
         image_dir=pinned.path/directory/'release_images'
         worker.store.history.record_image_extraction(worker.job['topic_url'],origins,images,image_dir,warnings=group.get('image_warnings',[]))
-        worker.store.history.record_image_extraction(worker.job['topic_url'],[{'filename':Path(o['destination']).name,'size':o['size']} for o in stored],images,image_dir,warnings=group.get('image_warnings',[]))
-    for record in group['records']:record['storage_destination']=str(Path(stored[0]['destination']).relative_to(pinned.path))
+        worker.store.history.record_storage_images(worker.job['topic_url'],[{'filename':Path(o['destination']).name,'size':o['size']} for o in stored],images,image_dir,warnings=group.get('image_warnings',[]),check=worker.check)
+    for record in group['records']:record['storage_destination']=str(Path(next((o['destination'] for o in stored if o.get('source_filename')==record['filename']),stored[0]['destination'])).relative_to(pinned.path))
     state['committed']=True;worker.save()
     cleanup()

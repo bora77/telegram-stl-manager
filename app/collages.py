@@ -47,14 +47,23 @@ def valid_release_folder(value):
     return isinstance(value,str) and bool(value) and value==value.strip() and not value.startswith('.') and not re.search(r'[\\/<>:"|?*\x00-\x1f]',value) and len(os.fsencode(value))<=255
 
 
-def collage_filename(release):
+def collage_filename(release, *, legacy=False):
     artist=release['folder'].lstrip('-! ').strip() or release['folder']
     date=release_month(release['month'])
     label=release['month']
     if not date and label.casefold().startswith(artist.casefold()+' '):label=label[len(artist):].lstrip(' -_')
-    name=artist+'-'+(date or label)+'.jpg'
+    name=artist+('-' if legacy else ' - ')+(date or label)+'.jpg'
     if len(os.fsencode(name))>255:raise CollageError('Artist folder name is too long for a collage filename.')
     return name
+
+
+def existing_collage_path(directory,release):
+    """New saves use spaced separators; older saved collages remain usable."""
+    directory=Path(directory)
+    for legacy in (False,True):
+        path=directory/collage_filename(release,legacy=legacy)
+        if path.exists():return path
+    return directory/collage_filename(release)
 
 
 def collage_title(folder,release):
@@ -66,10 +75,10 @@ def collage_title(folder,release):
 def output_filename(release,settings):
     name=collage_filename(release)
     batch=release.get('batch')
-    if batch:name=name[:-4]+(f"-Addendum {batch['number']}" if batch['number'] else '-Batch')+'-'+batch['id'][:8]+'.jpg'
+    if batch:name=name[:-4]+(f" - Addendum {batch['number']}" if batch['number'] else ' - Batch')+' - '+batch['id'][:8]+'.jpg'
     if settings.get('card_name'):
         from app.release_images import safe_component
-        name=name[:-4]+'-'+safe_component(settings['card_name'])+'.jpg'
+        name=name[:-4]+' - '+safe_component(settings['card_name'])+'.jpg'
     if len(os.fsencode(name))>255:raise CollageError('Collage name is too long. Shorten the model/set name.')
     return name
 

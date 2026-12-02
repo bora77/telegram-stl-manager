@@ -247,7 +247,7 @@ def has_release_images(directory, depth=0):
 
 
 def release_collages(items, base,validate=True):
-    from app.collages import collage_filename, valid_release_folder
+    from app.collages import existing_collage_path, valid_release_folder
     result={}
     for item in items:
         key=item['release_key']
@@ -257,7 +257,7 @@ def release_collages(items, base,validate=True):
         directory=Path(base)/folder/release
         try:
             if (Path(base)/folder).is_symlink() or directory.is_symlink():continue
-            collage=directory/collage_filename({'folder':folder,'month':release})
+            collage=existing_collage_path(directory,{'folder':folder,'month':release})
             images=directory/'release_images'
             try:
                 if validate:require_release_collage(directory/'release.7z',action='making the release');valid=True

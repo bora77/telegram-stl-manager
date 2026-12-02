@@ -20,10 +20,10 @@ class MissingCollageStore(CollageStore):
 def existing(directory,folder,month):
     if directory.is_symlink():raise ValueError('Collage release directory is a symbolic link.')
     if (directory/'.collage-set.json').exists():return True
-    stem=Path(collage_filename({'folder':folder,'month':month})).stem.casefold()
+    stems=[Path(collage_filename({'folder':folder,'month':month},legacy=old)).stem.casefold() for old in (False,True)]
     if not directory.is_dir():return False
     return any(p.suffix.lower() in ('.jpg','.jpeg','.png','.webp') and
-               (p.stem.casefold()==stem or p.stem.casefold().startswith(stem+'-') or 'collage' in p.stem.casefold())
+               (any(p.stem.casefold()==stem or p.stem.casefold().startswith((stem+'-',stem+' - ')) for stem in stems) or 'collage' in p.stem.casefold())
                for p in directory.iterdir() if p.is_file() or p.is_symlink())
 
 def coverage(plan, months=None):
@@ -43,13 +43,15 @@ def coverage(plan, months=None):
                 count=sum((directory/f['filename']).is_file() and not (directory/f['filename']).is_symlink() and (directory/f['filename']).stat().st_size==f['size'] for f in manifest['files'])
                 state='present' if count==len(manifest['files']) else 'missing'
             else:
-                stem=Path(collage_filename({'folder':folder,'month':month})).stem.casefold()
+                stems=[Path(collage_filename({'folder':folder,'month':month},legacy=old)).stem.casefold() for old in (False,True)]
                 count=sum(p.is_file() and not p.is_symlink() and p.suffix.lower() in ('.jpg','.jpeg','.png','.webp') and
-                          (p.stem.casefold()==stem or p.stem.casefold().startswith(stem+'-') or 'collage' in p.stem.casefold())
+                          (any(p.stem.casefold()==stem or p.stem.casefold().startswith((stem+'-',stem+' - ')) for stem in stems) or 'collage' in p.stem.casefold())
                           for p in directory.iterdir()) if directory.is_dir() else 0
                 state='present' if count else 'missing'
             result[month]={'state':state,'count':count}
         except (OSError,ValueError,TypeError,KeyError):result[month]={'state':'unknown','count':0}
+    from app.collage_naming import preview
+    preview(plan,months)
     return result
 
 def create_missing(worker,month):
@@ -147,14 +149,23 @@ def create_missing(worker,month):
             worker.save()
 
 def generate_ready(worker):
-    if not worker.job.get('create_collages'):return
+    if not worker.job.get('create_collages') and not worker.job.get('storage_config',{}).get('storage_naming_template'):return
     groups={}
     for group in worker.job['groups']:groups.setdefault(group.get('release_directory',group['month']),[]).append(group)
     seen=getattr(worker,'_collage_seen',set());worker._collage_seen=seen
     for month,archives in sorted(groups.items()):
         if month in seen or any(g['state']!='completed' for g in archives):continue
         worker.check();seen.add(month)
-        try:create_missing(worker,month)
+        try:
+            if worker.job.get('create_collages'):create_missing(worker,month)
+            if worker.job.get('storage_config',{}).get('storage_naming_template'):
+                from app.collage_naming import rename_month
+                rename_month(worker,month)
+                naming=worker.job.get('collage_name_jobs',{}).get(month,{})
+                if naming.get('state')=='protected':
+                    worker.job.setdefault('collage_results',{}).setdefault(month,{}).update(state='existing',message=naming['message'],naming_protected=True)
+            if not worker.job.get('create_collages') and worker.job.get('collage_results',{}).get(month,{}).get('state')=='failed':
+                worker.job['collage_results'].pop(month,None)
         except Exception as error:
             worker.check() # Stop/mount loss must pause the operation.
             worker.job.setdefault('collage_results',{}).setdefault(month,{}).update(state='failed',message=str(error))
@@ -165,5 +176,5 @@ def generate_ready(worker):
     summary['created']=sum(v.get('collage_count',1) for v in values if v.get('state')=='created')
     worker.job['collage_summary']=summary
     worker.job['collage_failed']=summary['failed']
-    worker.job['collage_warnings']=[month+': '+entry['message'] for month,entry in worker.job.get('collage_results',{}).items() if entry.get('state') in ('failed','draft','no_images')]
+    worker.job['collage_warnings']=[month+': '+entry['message'] for month,entry in worker.job.get('collage_results',{}).items() if entry.get('state') in ('failed','draft','no_images') or entry.get('naming_protected')]
     worker.save()

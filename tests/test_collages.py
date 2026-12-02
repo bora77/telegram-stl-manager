@@ -102,7 +102,7 @@ class CollageTests(unittest.TestCase):
         payload={**self.payload,'images':self.payload['images'][:1],'layout':'rows'}
         preview=self.collages.preview(payload)
         job=self.start(preview);self.collages.run_export(job['id'])
-        self.assertTrue((self.images.parent/'Example-2026-08.jpg').is_file())
+        self.assertTrue((self.images.parent/'Example - 2026-08.jpg').is_file())
 
     def test_artist_prefixed_and_named_release_folders_open_and_export(self):
         old=self.images.parent
@@ -117,9 +117,9 @@ class CollageTests(unittest.TestCase):
         payload={**opened['selection'],'release_id':opened['release']['id'],'revision':0,'images':[i['id'] for i in opened['images'][:6]]}
         job=self.start(self.collages.preview(payload));self.collages.run_export(job['id'])
         result=self.collages.export_status(job['id']);self.assertEqual(result['state'],'completed',result['message'])
-        self.assertTrue((renamed/'Example-2026-08.jpg').is_file());self.assertFalse(old.exists())
+        self.assertTrue((renamed/'Example - 2026-08.jpg').is_file());self.assertFalse(old.exists())
         self.assertEqual(len(self.collages.index('Example','Example Welcome Pack')['images']),1)
-        self.assertEqual(collage_filename({'folder':'Example','month':'Example Welcome Pack'}),'Example-Welcome Pack.jpg')
+        self.assertEqual(collage_filename({'folder':'Example','month':'Example Welcome Pack'}),'Example - Welcome Pack.jpg')
         for bad in ('../escape','Example/2026-08','.previous_versions'):
             with self.assertRaises(CollageError):self.collages.index('Example',bad)
 
@@ -152,8 +152,8 @@ class CollageTests(unittest.TestCase):
         self.collages.run_export(job['id']);result=self.collages.export_status(job['id'])
         self.assertEqual(result['state'],'completed',result['message'])
         data,name=self.collages.result(job['id'])
-        self.assertEqual(name,'Example-2026-08.jpg')
-        self.assertEqual(collage_filename({'folder':'- Artist Name','month':'2026-08'}),'Artist Name-2026-08.jpg')
+        self.assertEqual(name,'Example - 2026-08.jpg')
+        self.assertEqual(collage_filename({'folder':'- Artist Name','month':'2026-08'}),'Artist Name - 2026-08.jpg')
         with Image.open(io.BytesIO(data)) as image:self.assertEqual(image.size,(3000,3000))
         self.assertEqual(hashlib.sha256(data).hexdigest(),result['sha256'])
         self.assertEqual(result['bytes'],len(data));self.assertFalse((self.collages.cache/(job['id']+'-output.jpg')).exists())

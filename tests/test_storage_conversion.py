@@ -56,6 +56,16 @@ class StorageUploadTests(unittest.TestCase):
         confirm_released(self.manager,{'preparation_id':self.plan['id'],'attempt_id':row['id'],'confirmed':True})
         self.assertTrue(plans(self.manager)[0]['publication'])
 
+    def test_naming_only_after_upload_keeps_original_upload_receipts(self):
+        from app.storage_naming import DEFAULT_TEMPLATE
+        self.actual_archive();original=self.archive.read_bytes()
+        config=self.manager.store.config();config.update(release_draco_mode='off',storage_naming_template=DEFAULT_TEMPLATE);self.manager.store.atomic_write(self.manager.store.config_path,config)
+        row=self.begin();execute(self.manager,row,FakeCLI());saved=plans(self.manager)[0]
+        self.assertEqual(row['state'],'complete');self.assertEqual(saved['storage']['state'],'complete')
+        target=Path(saved['outputs'][0]['path']);self.assertEqual(target.read_bytes(),original)
+        self.assertIn(' - ',target.name);self.assertEqual(saved['upload_outputs'][0]['sha256'],row['files'][-1]['sha256'])
+        self.assertEqual(pad_source(self.manager,self.plan['id'])['id'],row['id'])
+
     def test_storage_failure_preserves_successful_upload_and_can_retry_without_upload(self):
         self.actual_archive();row=self.begin()
         with patch('app.storage_conversion.deliver',side_effect=OSError('NAS disconnected')):execute(self.manager,row,FakeCLI())

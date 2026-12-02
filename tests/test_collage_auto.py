@@ -19,6 +19,23 @@ def candidate(i,group,confidence=3,name=None):
 
 
 class SelectionTests(unittest.TestCase):
+    def test_archive_suffixes_do_not_become_model_names(self):
+        for suffix in ('.7z','.7z.001','.7z.002','.zip','.zip.001','.rar','.rar.001'):
+            self.assertEqual(model_name('Spiderman'+suffix),'spiderman')
+        self.assertEqual(model_name('Agent 47.7z.001'),'agent 47')
+
+    def test_release_prefix_and_image_subfolders_do_not_split_models(self):
+        from app.collage_auto import clean_model_name
+        release={'folder':'- ZEZ Studios','month':'ZEZ Studios 2024-07'}
+        self.assertEqual(clean_model_name('Zezstudios 2024 07 Red Sonja / Images',release),'red sonja')
+        self.assertEqual(clean_model_name('ZEZ Studios 2024-07 / Master Splinter / Extras',release),'master splinter')
+        for model in ['Red Sonja','Green Goblin','Master Splinter']:
+            for sub in ['Images','Extras','Poster']:
+                source=[{'model':'zezstudios 2024 07 '+model.lower(),'broad':True,'member':f'ZEZStudios 2024-07 {model}/{sub}/01.jpg'}]
+                group=grouping({'id':'i','name':'01.jpg'},source,set(),release)
+                self.assertEqual(group[0],model.lower())
+        self.assertEqual(clean_model_name('Agent 47 / The Poster',release),'agent 47 / the poster')
+
     def test_filename_group_hint_wins_over_visual_estimate(self):
         cover=candidate(1,'set',name='cover.jpg')
         cover['composition']={'group_candidate':False,'detail_sheet':True}

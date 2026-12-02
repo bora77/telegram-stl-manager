@@ -69,8 +69,14 @@ def application_status(store):
     result['warnings'] += job.get('collage_warnings',[])
     result['warnings'] += [group['key']+' · '+r['name']+': '+r['reason'] for group in job.get('groups',[]) for r in group.get('storage',{}).get('receipt',{}).get('conversion',{}).get('skipped',[])]
     stored=[g['storage'] for g in job.get('groups',[]) if g.get('storage',{}).get('state')=='complete']
-    result['storage_summary']={'converted':sum(len(s['receipt']['conversion']['converted']) for s in stored),
-                               'kept':sum(len(s['receipt']['conversion']['skipped']) for s in stored),
+    def count(conversion,key):
+        value=conversion.get(key,[])
+        if isinstance(value,list):return len(value)
+        saved=conversion.get(key+'_count')
+        return saved if type(saved) is int and saved>=0 else 0
+    result['storage_summary']={'converted':sum(count(s['receipt'].get('conversion',{}),'converted') for s in stored),
+                               'kept':sum(count(s['receipt'].get('conversion',{}),'skipped') for s in stored),
+                               'conversion_count_unknown':any(s['receipt'].get('conversion',{}).get('converted') is True and type(s['receipt']['conversion'].get('converted_count')) is not int for s in stored),
                                'before':sum(i['size'] for s in stored for i in s['inputs']),
                                'after':sum(o['size'] for s in stored for o in s['receipt']['outputs'])}
     result['files'] = []
@@ -232,7 +238,7 @@ def ready_groups(plan,create_collages=False):
         if len(set(indexes)) != len(indexes):raise ValueError('Plan contains competing archive parts; review required.')
     groups.update(versions)
     from app.organizer_storage import stored_groups
-    groups.update(stored_groups(plan,include_complete=create_collages))
+    groups.update(stored_groups(plan,include_complete=create_collages or any(plan.get('collage_name_plan',{}).values())))
     result = [groups[key] for key in sorted(groups)]
     set_part_requirements(result, plan)
     return result
@@ -396,13 +402,14 @@ def start_application(store, payload, resume=False, repair=False):
             job.update(files_review=0,releases_review=0)
             if 'create_collages' in payload:job['create_collages']=payload['create_collages']
         else:
-            if previous and previous['state'] in RETRYABLE:
-                raise FileExistsError('Resume the unfinished organization before applying another plan.')
+            if previous and previous['state'] in RETRYABLE and previous.get('plan_id')==payload.get('plan_id'):
+                raise FileExistsError('Resume this saved organization, or run a fresh preview to start again.')
             if plan.get('id') != payload.get('plan_id') or plan['state'] != 'completed' or plan.get('backend') != 'cli':
                 raise ValueError('Run a fresh preview and apply that completed plan.')
             if type(payload.get('extract_images')) is not bool:raise ValueError('Choose whether to extract images.')
             if store.config()['download_directory'] != plan['base']:raise ValueError('Download folder changed. Preview again.')
             if plan.get('storage_mode','off')!=store.config().get('release_draco_mode','off'):raise ValueError('Target mesh format changed. Run a fresh preview before applying.')
+            if plan.get('storage_config',{}).get('storage_naming_template','')!=store.config().get('storage_naming_template',''):raise ValueError('Archive naming changed. Run a fresh preview before applying.')
             catalog = json.loads((store.root / 'data/creators.json').read_text())['creators']
             if not any(c['topic_url'] == plan['topic_url'] and c['within_approved_group'] for c in catalog):
                 raise ValueError('Artist is outside the approved Table of Contents.')

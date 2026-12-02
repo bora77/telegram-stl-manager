@@ -158,6 +158,9 @@ update, troubleshooting or uninstall.
 
 Organize folders is Beta. Verify the page loads using fixtures only; do not Apply
 changes to existing user archives as an installation test.
+Organizer status, Stop/Resume and results are independent of download/MMF queues.
+Telegram availability checks may run while organizing; preserve release-level
+file locks and the requirement that all workers be idle for an application update.
 Its optional **Create missing collages** checkbox (Apply or Resume, default off)
 saves square collage sets using the same Auto-fill grouping as the editor:
 multi-image models get dedicated collages; single-image models share overviews,
@@ -442,7 +445,18 @@ copies; retain originals on failure. Retry storage only sends no Telegram files.
 Direct re-upload uses the stored version; bot release reuses verified Telegram
 messages when available. Preserve normal post-publication source cleanup.
 Existing files are converted only through explicit organizer Apply. Preview is
-read-only and captures storage settings; require a fresh preview after changing
+read-only. Archive naming is separately configurable under Storage settings,
+defaulting to original names. Templates support {artist}, {month}, {model},
+{release}, {original}; model may be absent and multipart extensions are retained.
+Existing archives are renamed only after a fresh Preview and Apply, preserving
+source identities/history; never run it on user archives as an installation test.
+Organizer Apply also renames recognized collage JPGs with that template, keeping
+pixels unchanged and updating set manifests/export records. Collages pinned by
+prepared distribution releases retain their names. Test this only with fixtures.
+Applying a fresh organizer preview automatically shelves a stopped job without
+deleting its recovery journal or completed-file records. Running organizer jobs still
+block Apply. Resume continues the current saved plan with its original settings.
+Mesh conversion Preview is read-only and captures storage settings; require a fresh preview after changing
 the target. Apply verifies and records stored copies before removing originals.
 Keep original attachment identities; recognize converted copies on later previews.
 Resume uses the saved journal and settings, including post-commit interruptions.

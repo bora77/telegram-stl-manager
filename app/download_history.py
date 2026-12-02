@@ -150,6 +150,26 @@ class DownloadHistory:
                     (len(images),destination,manifest,warning_json,state,receipt['completed_at'],topic,name,size,*values))
         return {'images':images,'warnings':list(warnings),'state':state,'completed_at':receipt['completed_at']}
 
+    def record_storage_images(self,topic,records,images,destination,*,warnings=(),check=lambda:None):
+        """Reconcile image-path aliases only after identical storage was verified.
+
+        Original source extractions keep their own receipts. A shared stored
+        archive retains its first complete image set when the bytes agree.
+        """
+        saved=self.image_extraction(topic,records,destination)
+        if saved and saved['images']!=images:
+            signature=lambda items:{(i.get('size'),i.get('sha256')) for i in items}
+            if signature(saved['images'])!=signature(images) or any(not re.fullmatch('[a-f0-9]{64}',i.get('sha256','')) for i in saved['images']):
+                raise ValueError('Stored archive image contents differ from the saved extraction; originals retained.')
+            from app.file_delivery import digest
+            base=Path(destination)
+            for item in saved['images']:
+                check();path=base/item['path']
+                if Path(item['path']).name!=item['path'] or any(p.is_symlink() for p in (path,*path.parents)) or not path.is_file() or path.stat().st_size!=item['size'] or digest(path)!=item['sha256']:
+                    raise ValueError('A saved release image is missing or changed; original archives retained.')
+            return saved
+        return self.record_image_extraction(topic,records,images,destination,warnings=warnings)
+
     def import_organized(self, job, records, images, images_destination, *, image_warnings=()):
         """Import exact CLI identities after NAS renames, without inventing transfer checksums."""
         import json
@@ -205,7 +225,7 @@ class DownloadHistory:
                     if not row or row['state']!='downloaded' or row['topic_url']!=job['topic_url'] or row['filename']!=record['filename'] or row['bytes_total']!=record['size']:
                         raise ValueError('Stored source identity differs from recorded download history.')
                     db.execute('UPDATE downloads SET original_destination=?,storage_receipt=?,sha256=COALESCE(sha256,?) WHERE id=?',
-                               (outputs[0]['destination'],json.dumps(receipt),record.get('storage_source_sha256'),row['id']))
+                               (next((o['destination'] for o in outputs if o.get('source_filename')==record['filename']),outputs[0]['destination']),json.dumps(receipt),record.get('storage_source_sha256'),row['id']))
 
     def stored_files(self,topic):
         result={}
@@ -214,8 +234,17 @@ class DownloadHistory:
         for row in rows:
             raw=row.pop('storage_receipt')
             if raw not in cache:
-                full=json.loads(raw);cache[raw]={'identity':full['identity'],'mode':full['mode'],'outputs':full['outputs'],'conversion':{'converted':bool(full.get('conversion',{}).get('converted'))}}
-            receipt=cache[raw];group=groups.setdefault(receipt['identity'],{'receipt':receipt,'origins':[],'image':row})
+                full=json.loads(raw);conversion=full.get('conversion',{})
+                compact={'converted':bool(conversion.get('converted'))}
+                for key in ('converted','skipped'):
+                    value=conversion.get(key)
+                    compact[key+'_count']=len(value) if isinstance(value,list) else conversion.get(key+'_count',0 if value is False else None)
+                cache[raw]={'identity':full['identity'],'mode':full['mode'],'outputs':full['outputs'],'conversion':compact}
+            receipt=cache[raw]
+            # Distinct uploads can resolve to the same verified stored archive.
+            # Retain every source identity instead of letting the last row win.
+            artifact_key=tuple(sorted((o['destination'],o['size'],o['sha256']) for o in receipt['outputs']))
+            group=groups.setdefault(artifact_key,{'receipt':receipt,'origins':[],'image':row})
             group['origins'].append({'filename':row['filename'],'size':row['bytes_total'],'source_message_ids':[row['source_message_id']]})
         for group in groups.values():
             for output in group['receipt']['outputs']:result[(output['destination'],output['size'])]=group

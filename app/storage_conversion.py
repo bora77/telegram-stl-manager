@@ -66,8 +66,10 @@ def after_upload(manager,plan,upload):
     from app.mmf_release_prepare import rows,verified
     plan=next((p for p in rows(manager) if p['id']==plan['id']),plan)
     config={**manager.store.config(),**upload.get('storage_config',{})};mode=upload.get('storage_mode',plan.get('storage_mode',config.get('release_draco_mode','off')))
+    config['storage_naming_template']=upload.get('storage_config',{}).get('storage_naming_template','')
     upload.pop('storage_warning',None)
-    if mode=='off' or upload.get('state')!='complete':return
+    naming=config.get('storage_naming_template','')
+    if (mode=='off' and not naming) or upload.get('state')!='complete':return
     stop_key='storage_stop:'+plan['id'];manager.put(stop_key,False)
     stopped=lambda:manager.get(stop_key,False)
     work=manager.directory/'storage'/plan['id'];work.mkdir(parents=True,exist_ok=True)
@@ -87,21 +89,28 @@ def after_upload(manager,plan,upload):
             for record in originals:
                 verified(record['path'],record,plan['base'],lambda n:progress(bytes=done+n))
                 done+=record['size']
-            identity=hashlib.sha256(json.dumps([plan['id'],originals,mode],sort_keys=True).encode()).hexdigest()
-            outputs,report=prepare(Path(originals[0]['path']),work,identity,mode,config,progress,stopped)
-            if not report['converted']:
+            identity=hashlib.sha256(json.dumps([plan['id'],originals,mode,naming],sort_keys=True).encode()).hexdigest()
+            if mode!='off':outputs,report=prepare(Path(originals[0]['path']),work,identity,mode,config,progress,stopped)
+            else:outputs=[];report={'converted':[],'skipped':[]}
+            if not report['converted']:outputs=[Path(r['path']) for r in originals]
+            from app.storage_naming import names as storage_names
+            from app.release_rules import release_month
+            target_names=storage_names(outputs,plan['folder'],release_month(plan['release_folder']),config,release=plan['release_folder'])
+            if not report['converted'] and all(p.name==name for p,name in zip(outputs,target_names)):
                 plan['storage']={'state':'complete','mode':mode,'message':'No mesh files needed conversion; original archive retained.','draco':report,'outputs':originals}
                 save_storage(manager,plan);shutil.rmtree(work);return
             stored=[]
-            for output in outputs:
+            for output,target_name in zip(outputs,target_names):
                 progress(phase='moving',message='Saving '+output.name,bytes=0,total=output.stat().st_size)
-                path,size,checksum=deliver(output,plan['base'],plan['folder'],None,output.name,
+                from app.storage_naming import deliver_stored
+                delivery=deliver if report['converted'] else deliver_stored
+                path,size,checksum=delivery(output,plan['base'],plan['folder'],None,target_name,
                                            lambda n,total:progress(bytes=n,total=total),release_directory=plan['release_folder'])
                 stored.append({'path':str(path),'size':size,'sha256':checksum})
             # Persist both representations before removing any uploaded archive.
             plan.setdefault('upload_outputs',originals)
             plan['outputs']=stored
-            plan['storage']={'state':'complete','mode':mode,'message':'Stored archive converted and verified.','draco':report,'outputs':stored,
+            plan['storage']={'state':'complete','mode':mode,'naming_template':naming,'message':'Stored archive prepared and verified.','draco':report,'outputs':stored,
                              'upload_bytes':sum(r['size'] for r in originals),'stored_bytes':sum(r['size'] for r in stored),'completed_at':time.time()}
             save_storage(manager,plan)
             clean_uploaded_copies(manager,plan)

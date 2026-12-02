@@ -84,6 +84,21 @@ can decode them. New copies are verified before unchanged originals are removed,
 and interrupted work resumes from its journal. MMF/Gumroad-managed release
 archives retain their release workflow.
 
+Storage settings optionally templates archive filenames using {artist}, {month},
+{model}, {release} and {original}. Model is omitted when absent; multipart
+extensions stay intact. Original names are the default. Existing matched files
+change only through a fresh organizer Preview and Apply; download identities
+and upload receipts remain separate. No additional dependencies are needed.
+Organizer Apply also renames recognized collages and updates their set/export
+references without rerendering images. Prepared release collages retain their
+names to preserve upload receipts. Preview lists proposed collage name changes.
+Applying a fresh organizer preview automatically shelves any stopped job while
+preserving its recovery journal and completed-file history. Running organizer jobs still
+block a new Apply; Resume continues the current saved plan.
+Organizer progress/results and Stop/Resume are separate from download/MMF queues.
+Telegram checks can run alongside organization without clearing its results;
+only changes to the same release files wait. Updates still wait for all workers.
+
 Organizer Apply and Resume offer **Create missing collages**, off by default.
 It uses the editor’s local Auto-fill to save square collage sets: multi-image
 models get dedicated collages; single-image models share overviews, up to nine

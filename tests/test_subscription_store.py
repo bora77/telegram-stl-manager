@@ -8,6 +8,23 @@ from app.subscription_store import SubscriptionStore
 from app.download_history import DownloadHistory
 
 class StoreTests(unittest.TestCase):
+    def test_download_queue_does_not_evaluate_organizer_results(self):
+        import fcntl
+        from unittest.mock import patch
+        (self.root/'data/organizer-apply.json').write_text('{invalid old result')
+        with (self.root/'data/organizer-worker.lock').open('a') as worker:
+            fcntl.flock(worker,fcntl.LOCK_EX)
+            with patch('app.folder_organizer.Organizer.status',side_effect=AssertionError('Do not evaluate organizer status from another queue')):
+                result=self.store.queue()
+            self.assertFalse(result['active']);self.assertTrue(result['organizer_active'])
+
+    def test_archive_naming_is_opt_in_and_persists(self):
+        from app.storage_naming import DEFAULT_TEMPLATE
+        current=self.store.config();self.assertEqual(current['storage_naming_template'],'')
+        result=self.store.save_config({'revision':current['revision'],'download_directory':str(self.root),'storage_naming_template':DEFAULT_TEMPLATE})
+        self.assertEqual(self.store.config()['storage_naming_template'],DEFAULT_TEMPLATE)
+        with self.assertRaises(ValueError):self.store.save_config({'revision':result['revision'],'download_directory':str(self.root),'storage_naming_template':'../{original}'})
+
     def test_draco_mode_is_opt_in_validated_and_persisted(self):
         from unittest.mock import patch
         current=self.store.config();self.assertEqual(current['release_draco_mode'],'off')

@@ -105,6 +105,10 @@ An already started worker runs independently of the browser as long as the local
 application remains running. Download and organizer jobs can overlap, with locks
 coordinating changes to the same release. Account sessions and history stay in
 local application data and are excluded from the public distribution.
+Organizer status, Stop/Resume and saved results are independent of Telegram,
+MMF and Gumroad queues. Telegram checks can run during organization and no longer
+hide its results. An organizer status error does not prevent the download queue
+from loading. Operations touching the same release files still wait safely.
 
 ## What it can do
 
@@ -160,6 +164,9 @@ local application data and are excluded from the public distribution.
   archives against Telegram filenames and exact sizes, and review proposed
   monthly destinations. The separate **Apply** action moves matched files,
   optionally extracts images, and records them as already downloaded.
+  Applying a fresh preview shelves any stopped job and retains its recovery
+  journal and completed-file history. Running organizer jobs must finish or be stopped
+  first. Resume continues the current saved plan; a fresh preview starts anew.
   Enable **Create missing collages** on Apply or Resume to use the editor’s
   Auto-fill grouping: models/sets with multiple useful pictures get their own
   square collages; single-image models share overview collages. Each collage
@@ -195,7 +202,7 @@ Incoming/
     └── Example Artist 2026-08/
         ├── Example Artist 2026-08.7z.001
         ├── Example Artist 2026-08.7z.002
-        ├── Example Artist-2026-08.jpg
+        ├── Example Artist - 2026-08.jpg
         └── release_images/
             ├── preview_front__….jpg
             └── preview_side__….png
@@ -562,7 +569,7 @@ A typical release folder contains:
 Artist/
 └── Artist YYYY-MM/
     ├── Artist YYYY-MM.7z
-    ├── Artist-YYYY-MM.jpg
+    ├── Artist - YYYY-MM.jpg
     ├── release_images/
     └── MMF sources/
 ```
@@ -571,7 +578,7 @@ The `.7z` is the prepared release, the `.jpg` is its collage, and
 `release_images` holds the previews. The source folder contains the original
 downloads used for packaging. Gumroad uses `Gumroad sources` instead.
 For a collage set, filenames add the editable card name, for example
-`Artist-YYYY-MM-Grinda Bikes.jpg` and `Artist-YYYY-MM-Release Overview.jpg`.
+`Artist - YYYY-MM - Grinda Bikes.jpg` and `Artist - YYYY-MM - Release Overview.jpg`.
 All selected collages are uploaded before the archive volumes. Bot delivery
 forwards that same saved set; old or unrelated JPGs are excluded.
 Photo captions include the release name followed by the model/set name for a
@@ -594,7 +601,21 @@ Set these under **Configuration → Release packaging**:
 | PDF and image timestamp privacy | On | Remove known embedded dates from staged PDF, JPEG, PNG and WebP files. |
 | STL cleaner | Off | Optionally process models before packaging. |
 
-**Configuration → Storage settings → Target mesh file format** uses one precision
+**Storage settings → Stored archive and collage filenames** optionally uses a template such as
+`{artist} - {month} - {model}`. A missing model omits that section, producing
+`Artist - YYYY-MM.zip`; multipart extensions such as `.7z.001` stay intact.
+You can also use `{release}` or `{original}`. Keep original names is the default.
+New Telegram saves use the template; existing matched archives change only
+through a fresh organizer Preview and Apply. Original source identities and
+download history are retained. Distribution-platform upload names remain as
+required by their release workflow; stored copies are named afterward.
+Name collisions stop the affected release without overwriting existing files.
+Organizer Apply also renames recognized collage JPGs without rerendering them,
+updating saved collage sets and export records. Preview lists these name changes.
+Collages pinned by prepared distribution releases retain their names to preserve
+their upload receipts. Extracted release images are not renamed.
+
+**Storage settings → Target mesh file format** uses the selected precision
 setting for STL, triangular OBJ and simple mesh-only 3MF. Telegram downloads
 convert complete archives after image extraction and before the final save.
 MMF/Gumroad Make release preserves the input mesh formats for uploading. Storage

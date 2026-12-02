@@ -100,17 +100,15 @@ class Availability:
         with self.lock:
             status=self.status()
             if self.running or not status['subscribed'] or (not force and time.time()<status['next_check_at']):return status
-            queue=self.store.queue()
-            if queue['active'] or queue['organizer_active']:return {**status,'deferred':True}
+            run=self.store.runs.status()
+            if run['state'] in ('starting','scanning','downloading','extracting','copying','stopping'):return {**status,'deferred':True}
             self.running=True;self.progress={"done":0,"total":status["subscribed"],"creator":""}
             threading.Thread(target=self.check,kwargs={'scheduled':not force},daemon=True,name='availability-check').start()
             return self.status()
 
     def check(self,scheduled=False):
-        from app.folder_organizer import Organizer
         items=[];errors=[];client=None;subs=[];previous=self.read();started=time.time()
         try:
-            Organizer(self.store).dismiss_finished()
             subs=self.store.read()['subscriptions']
             client=TelegramCLI(root=self.store.root,config=self.store.config())
             for index,sub in enumerate(subs):

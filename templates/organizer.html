@@ -38,7 +38,7 @@
 <details id="error-details" hidden><summary>Show error details</summary><pre id="error-text"></pre></details><details id="image-warning-details" hidden open><summary id="image-warning-summary">Warnings</summary><ul id="image-warnings"></ul></details><div id="organization-actions" class="action-buttons" hidden><button id="repair" class="primary" hidden>Download missing/incomplete parts &amp; retry</button><label id="resume-collages-label" class="image-choice" hidden><input id="resume-collages" type="checkbox"> Create missing collages when resuming</label><button id="resume" hidden>Resume organization</button></div><small id="repair-hint" hidden></small></section>
 <section id="preview-panel" class="panel" hidden><div id="status" role="status"></div><p id="scope"></p><progress id="scan" hidden aria-label="Telegram comparison progress"></progress><small id="scan-detail" hidden></small><small id="live-note" hidden>Updates automatically while the organizer is running.</small>
 <div id="preview-results" hidden><div id="metrics" class="metrics"></div>
-<div id="apply-controls" class="apply-controls" hidden><label class="image-choice"><input id="extract-images" type="checkbox" checked> Extract images for releases without a saved result</label><label class="image-choice"><input id="create-collages" type="checkbox"> Create missing collages</label><small>Square collages per model/set when it has multiple pictures; single-image models share overviews. Up to 9 images per collage. Existing collages and manual drafts are kept. You can edit generated collages afterward.</small><small>Preview only compares filenames and sizes. Apply moves files into monthly folders, extracts images when selected, records matches as downloaded, and applies Storage settings to the final archives. Preview never converts files.</small><p id="apply-summary"></p><p id="image-summary"></p><button id="apply" class="primary" disabled>Apply remaining work</button></div>
+<div id="apply-controls" class="apply-controls" hidden><label class="image-choice"><input id="extract-images" type="checkbox" checked> Extract images for releases without a saved result</label><label class="image-choice"><input id="create-collages" type="checkbox"> Create missing collages</label><small>Square collages per model/set when it has multiple pictures; single-image models share overviews. Up to 9 images per collage. Existing collages and manual drafts are kept. You can edit generated collages afterward.</small><small>Preview only compares filenames and sizes. Apply moves files into monthly folders, extracts images when selected, records matches as downloaded, and applies Storage settings to the final archives. Preview never converts files.</small><p id="apply-summary"></p><p id="image-summary"></p><details id="collage-name-details" hidden><summary id="collage-name-summary"></summary><ul id="collage-name-list"></ul></details><button id="apply" class="primary" disabled>Apply remaining work</button></div>
 <div class="controls"><label>Show<select id="filter"><option value="all" selected>All files</option><option value="move">To move</option><option value="record">To record as downloaded</option><option value="recorded">Recorded as downloaded</option><option value="review">Needs review</option><option value="keep">Already structured</option></select></label></div>
 <div class="table"><table><thead><tr><th>Existing file</th><th>Monthly location</th><th>Folder action</th><th>Local size</th><th>Telegram size</th><th>Comparison</th><th>Download history</th></tr></thead><tbody id="rows"></tbody></table></div>
 <details id="scan-notes" hidden><summary>Scan notes</summary><ul id="warnings"></ul></details><small>Matches use exact filenames and byte sizes. Different names or sizes stay for review.</small></div></section>
@@ -172,7 +172,7 @@ function renderTable(){
  for(const f of files){if(f.month&&archiveFile(f)){if(!months.has(f.month))months.set(f.month,[]);months.get(f.month).push(f)}}
  // Check the whole release before applying the table filter: unfinished files
  // must never be hidden by a completed release summary.
- const completeMonths=new Map([...months].filter(([,group])=>!previewRunning()&&group.every(f=>applicable(f)&&recorded(f)&&!needsReview(f)&&!toMove(f)&&!f.outcome?.error&&(!f.outcome||f.outcome.state==='completed')&&(!f.storage_conversion_planned||f.outcome?.storage_state==='complete')&&['complete','complete_with_warnings'].includes(imageResult(f).image_status))));
+ const completeMonths=new Map([...months].filter(([,group])=>!previewRunning()&&group.every(f=>applicable(f)&&recorded(f)&&!needsReview(f)&&!toMove(f)&&!f.outcome?.error&&(!f.outcome||f.outcome.state==='completed')&&(!(f.storage_conversion_planned||f.storage_rename_planned)||f.outcome?.storage_state==='complete')&&['complete','complete_with_warnings'].includes(imageResult(f).image_status))));
  const rows=document.createDocumentFragment(),shownImageGroups=new Set(),shownMonths=new Set(),toggles=new Map();
  const focusedRelease=el('rows').contains(document.activeElement)?document.activeElement.dataset.releaseKey:null;
  function fileRow(f){
@@ -183,6 +183,8 @@ function renderTable(){
   if(phase)action.append(node('small',phase));
   if(f.storage_protected)action.append(node('small',`${f.storage_protected} release archive · format managed by its release workflow`));
   else if(f.storage_conversion_planned&&!f.outcome?.storage_state)action.append(node('small','Storage format will be checked on Apply.'));
+  if(f.storage_rename_planned&&!f.outcome?.storage_state)action.append(node('small','Stored name: '+f.storage_target_name));
+  if(f.storage_naming_error)action.append(node('small',f.storage_naming_error,'review'));
   if(f.reason)action.append(node('small',f.reason));
   if(f.outcome?.error){const details=node('details','');details.append(node('summary','Release error'),node('pre',cleanMessage(f.outcome.error)));action.append(details)}
   const match=node('td','');
@@ -245,11 +247,15 @@ function renderApplication(){
  el('repair-hint').textContent=repairFiles.map(f=>f.filename+' · '+(f.bytes_total/1e9).toFixed(2)+' GB').join(' · ')+' · Incomplete originals are backed up locally before replacement.';
  const fresh=available.every(f=>f.identity||f.version_download),matchesChoice=sameChoice(current);
  const extract=el('extract-images').checked,createCollages=el('create-collages').checked,savedImages=available.filter(f=>f.image_status).length;
- const remaining=available.filter(f=>['move','duplicate'].includes(f.action)||!f.already_recorded||(extract&&!f.image_status)||f.storage_conversion_planned||createCollages);
+ const remaining=available.filter(f=>['move','duplicate'].includes(f.action)||!f.already_recorded||(extract&&!f.image_status)||f.storage_conversion_planned||f.storage_rename_planned||createCollages);
+ const pendingThisPlan=!!pending&&job.plan_id===current.id;
+ const collageRenames=Object.entries(current.collage_name_plan||{}).flatMap(([month,rows])=>rows.map(r=>({...r,month})));
+ el('collage-name-details').hidden=!collageRenames.length;el('collage-name-summary').textContent=collageRenames.length+' collage filenames to update';
+ el('collage-name-list').replaceChildren(...collageRenames.map(r=>node('li',r.error||r.filename+' → '+r.target)));
  const applied=planJob()?.state==='completed';
- el('apply-controls').hidden=el('preview-results').hidden||current.state!=='completed'||!available.length||!matchesChoice||!!pending||running||applied;
- el('apply').textContent=remaining.length?'Apply remaining work':'Already complete';
- el('apply').disabled=!ready||actionPending||active()||current.state!=='completed'||!remaining.length||!fresh||!matchesChoice||!!pending||applied;
+ el('apply-controls').hidden=el('preview-results').hidden||current.state!=='completed'||!available.length||!matchesChoice||pendingThisPlan||running||applied;
+ el('apply').textContent=remaining.length||collageRenames.length?'Apply remaining work':'Already complete';
+ el('apply').disabled=!ready||actionPending||active()||current.state!=='completed'||(!remaining.length&&!collageRenames.length)||!fresh||!matchesChoice||pendingThisPlan||applied;
  el('extract-images').disabled=running||actionPending;
  el('create-collages').disabled=running||actionPending;
  el('apply-summary').textContent=!fresh?'Run a fresh preview before applying.':`${remaining.length} files need work · ${available.length-remaining.length} already complete · ${files.length-available.length} need review`;
@@ -281,7 +287,7 @@ function renderApplication(){
  el('application-progress').value=percent;
  el('application-percent').textContent=job.files_total?Math.floor(percent)+'% processed':running?'Preparing…':'0% processed';
  el('application-counts').textContent=`${job.files_done} / ${job.files_total} files recorded · ${job.moves_done} / ${job.moves_total} archives moved · ${job.releases_done} / ${job.releases_total} releases${job.releases_review?' · '+job.releases_review+' releases need review':''}`;
- if(job.storage_summary?.before){const s=job.storage_summary;el('application-counts').textContent+=` · ${s.converted} meshes converted · ${s.kept} kept · Archives: ${(s.before/1048576).toFixed(1)} → ${(s.after/1048576).toFixed(1)} MiB`;}
+ if(job.storage_summary?.before){const s=job.storage_summary;el('application-counts').textContent+=` · ${s.converted} meshes converted${s.conversion_count_unknown?' (some earlier counts unavailable)':''} · ${s.kept} kept · Archives: ${(s.before/1048576).toFixed(1)} → ${(s.after/1048576).toFixed(1)} MiB`;}
  if(job.create_collages&&job.collage_summary){const c=job.collage_summary;el('application-counts').textContent+=` · Collages: ${c.created||0} created, ${c.existing||0} existing kept, ${c.no_images||0} without images${c.failed?' · '+c.failed+' need retry':''}`;}
  const total=job.progress_total,done=job.progress_done||0;
  el('phase-title').textContent=({collage_indexing:'Reading collage images',collage_analysis:'Selecting collage images',collage_rendering:'Composing missing collage',collage_saving:'Saving missing collage',storage_verifying_inputs:'Verifying storage files',storage_listing:'Checking stored archive',storage_unpacking:'Unpacking for storage conversion',storage_converting_meshes:'Converting meshes for storage',storage_repacking:'Compressing storage archive',storage_verifying_archive:'Verifying storage archive',storage_moving:'Saving storage archive',extracting:'Extracting release images',images:'Moving release images',repair_download:'Downloading missing archive parts',repair_backup:'Backing up incomplete archives',repair_move:'Moving repaired archives'})[job.phase]||'Current operation';

@@ -265,6 +265,39 @@ class OrganizerApplyTests(unittest.TestCase):
                 else:
                     with self.assertRaisesRegex(ValueError,'Incomplete archive set'):check_parts(group)
 
+    def test_completed_status_accepts_compact_storage_conversion_receipts(self):
+        from app.organizer_apply import application_status
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp);store,folder=self.setup_store(root)
+            with zipfile.ZipFile(folder/'Example 2026-01.zip','w') as archive:archive.writestr('model.stl','mesh')
+            plan=self.preview(store,folder)
+            with patch('app.organizer_apply.Popen'):result=start_application(store,{'plan_id':plan['id'],'extract_images':False})
+            ApplyWorker(store,result['application']['id']).execute()
+            job=json.loads((root/'data/organizer-apply.json').read_text())
+            for conversion,expected,unknown in [({'converted':False},0,False),({'converted':True},0,True),({'converted':True,'converted_count':7,'skipped_count':2},7,False),({'converted':[{},{}],'skipped':[]},2,False)]:
+                with self.subTest(conversion=conversion):
+                    job['groups'][0]['storage']={'state':'complete','inputs':[{'size':10}],'receipt':{'conversion':conversion,'outputs':[{'size':10}]}}
+                    store.atomic_write(root/'data/organizer-apply.json',job)
+                    status=application_status(store)
+                    self.assertEqual(status['state'],'completed');self.assertEqual(status['storage_summary']['converted'],expected)
+                    self.assertEqual(status['storage_summary']['conversion_count_unknown'],unknown)
+
+    def test_new_preview_shelves_stopped_job_but_same_plan_requires_resume(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp);store,folder=self.setup_store(root)
+            with zipfile.ZipFile(folder/'Example 2026-01.zip','w') as archive:archive.writestr('model.stl','mesh')
+            plan=self.preview(store,folder)
+            with patch('app.organizer_apply.Popen'):result=start_application(store,{'plan_id':plan['id'],'extract_images':False})
+            job=json.loads((root/'data/organizer-apply.json').read_text());job['state']='stopped';job['checkpoint']='preserve this journal'
+            store.atomic_write(root/'data/organizer-apply.json',job)
+            with self.assertRaisesRegex(FileExistsError,'fresh preview'):start_application(store,{'plan_id':plan['id'],'extract_images':False})
+            with self.assertRaisesRegex(ValueError,'fresh preview'):start_application(store,{'plan_id':'invalid','extract_images':False})
+            self.assertEqual(json.loads((root/'data/organizer-apply.json').read_text()),job)
+            plan['id']='fresh-preview';store.atomic_write(root/'data/organizer-plan.json',plan)
+            with patch('app.organizer_apply.Popen'):result=start_application(store,{'plan_id':plan['id'],'extract_images':False})
+            self.assertNotEqual(result['application']['id'],job['id'])
+            self.assertEqual(json.loads((root/'data/organizer-jobs'/(job['id']+'.json')).read_text()),job)
+
     def test_damaged_images_warn_while_archives_move_and_history_commits(self):
         with tempfile.TemporaryDirectory() as temporary:
             root=Path(temporary);store,folder=self.setup_store(root)

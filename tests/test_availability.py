@@ -26,7 +26,6 @@ class AvailabilityTests(unittest.TestCase):
     def setup(self,root):
         store=SubscriptionStore(configure_source(root))
         store.atomic_write(store.path,{'revision':1,'subscriptions':[SUB],'saved_at':SUB['subscribed_at']})
-        store.queue=Mock(return_value={'active':False,'organizer_active':False})
         return store,Availability(store)
 
     def test_configured_interval_recalculates_fixed_clock_slot(self):
@@ -72,8 +71,7 @@ class AvailabilityTests(unittest.TestCase):
             checker=Availability(store)
             with patch('app.availability.time.time',return_value=1001),patch('app.availability.threading.Thread') as thread:
                 checker.start();thread.assert_not_called()
-            store.queue.return_value['active']=True
-            with patch('app.availability.time.time',return_value=20000),patch('app.availability.threading.Thread') as thread:
+            with patch.object(store.runs,'status',return_value={'state':'downloading'}),patch('app.availability.time.time',return_value=20000),patch('app.availability.threading.Thread') as thread:
                 self.assertTrue(checker.start()['deferred']);thread.assert_not_called()
 
     def test_manual_check_bypasses_interval_but_respects_active_tasks(self):
@@ -82,12 +80,25 @@ class AvailabilityTests(unittest.TestCase):
             store.atomic_write(checker.path,{'subscriptions':[SUB],'items':[],'checked_at':1000})
             with patch('app.availability.time.time',return_value=1001),patch('app.availability.threading.Thread') as thread:
                 checker.start();thread.assert_not_called()
-                store.queue.return_value['active']=True
-                self.assertTrue(checker.start(force=True)['deferred']);thread.assert_not_called()
-                store.queue.return_value['active']=False
+                with patch.object(store.runs,'status',return_value={'state':'downloading'}):
+                    self.assertTrue(checker.start(force=True)['deferred']);thread.assert_not_called()
                 checker.start(force=True);checker.start(force=True)
                 thread.assert_called_once()
                 self.assertEqual(thread.call_args.kwargs['target'],checker.check)
+
+    def test_organizer_and_mmf_do_not_block_checks_or_have_results_dismissed(self):
+        import fcntl
+        with tempfile.TemporaryDirectory() as temp:
+            store,checker=self.setup(Path(temp))
+            (store.root/'data/mmf').mkdir()
+            with (store.root/'data/organizer-worker.lock').open('a') as organizer,(store.root/'data/mmf/worker.lock').open('a') as mmf:
+                fcntl.flock(organizer,fcntl.LOCK_EX);fcntl.flock(mmf,fcntl.LOCK_EX)
+                with patch('app.availability.threading.Thread') as thread:
+                    checker.start(force=True);thread.assert_called_once()
+            client=Mock();client.list_files.return_value=[]
+            with patch('app.availability.TelegramCLI',return_value=client),patch('app.folder_organizer.Organizer.dismiss_finished',side_effect=AssertionError('Independent organizer results must be preserved')):
+                checker.check()
+            self.assertFalse((store.root/'data/organizer-dismissed.json').exists())
 
     def test_failed_scan_does_not_report_all_clear_and_changed_scope_invalidates(self):
         with tempfile.TemporaryDirectory() as temp:

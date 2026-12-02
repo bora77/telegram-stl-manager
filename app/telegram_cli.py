@@ -53,12 +53,12 @@ def require_release_collage(archive, *, action="uploading"):
 
 def require_release_collages(archive, *, action="uploading",verify_hash=True):
     """Every archive upload through the app requires its release's valid collage."""
-    from app.collages import collage_filename
+    from app.collages import existing_collage_path
     from PIL import Image
     archive=Path(archive)
     from app.collage_sets import paths
     try:
-        collages=paths(archive.parent,verify_hash) or [archive.parent/collage_filename({'folder':archive.parent.parent.name,'month':archive.parent.name})]
+        collages=paths(archive.parent,verify_hash) or [existing_collage_path(archive.parent,{'folder':archive.parent.parent.name,'month':archive.parent.name})]
         for collage in collages:
             if not collage.is_file() or collage.is_symlink():raise CLIError('Create and save a collage for this release before '+action+': '+collage.name)
             if not 0<collage.stat().st_size<=32*1024*1024:raise ValueError('Invalid collage size.')

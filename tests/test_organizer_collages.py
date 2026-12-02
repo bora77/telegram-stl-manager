@@ -26,7 +26,7 @@ class OrganizerCollageTests(unittest.TestCase):
         return result['application']['id']
 
     def job(self):return json.loads((self.store.root/'data/organizer-apply.json').read_text())
-    def target(self):return self.folder/'Example 2026-01'/'Example-2026-01.jpg'
+    def target(self):return self.folder/'Example 2026-01'/'Example - 2026-01.jpg'
 
     def test_opt_in_single_image_square_collage_and_repeated_run_keeps_it(self):
         job_id=self.start(True);self.assertFalse(self.target().exists())

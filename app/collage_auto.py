@@ -23,13 +23,39 @@ FEATURE_VERSION=3
 VARIANTS={'supported','unsupported','presupported','pre','parts','part','single','lychee','renders','render','stl','zip','rar','7z','scale','copy'}
 GENERIC={'untitled','main','camera','full','quality','fullquality','image','img','photo','render','renders','preview','layout','jpg','png'}
 MONTHS={'january','february','march','april','may','june','july','august','september','october','november','december'}
+IMAGE_FOLDERS={'image','images','extra','extras','poster','posters','render','renders','renderings','photo','photos','picture','pictures','preview','previews','gallery','artwork'}
+
+def clean_model_name(value,release):
+    """Remove known release context and image-container folders, not model words."""
+    from app.release_rules import release_month
+    artist=''.join(words(release.get('folder','').lstrip('-! ')))
+    month=release_month(release.get('month',''))
+    dates=[month.split('-'),list(reversed(month.split('-')))] if month else []
+    parts=[]
+    for component in re.split(r'[\\/]',value):
+        tokens=words(component)
+        while tokens:
+            before=list(tokens)
+            if artist:
+                for end in range(1,len(tokens)+1):
+                    prefix=''.join(tokens[:end])
+                    if prefix==artist:tokens=tokens[end:];break
+                    if not artist.startswith(prefix):break
+            if len(tokens)>=2 and any(all(a.isdigit() and int(a)==int(b) for a,b in zip(tokens[:2],date)) for date in dates):tokens=tokens[2:]
+            if tokens==before:break
+        if tokens and not set(tokens)<=IMAGE_FOLDERS:parts.append(' '.join(tokens))
+    return ' / '.join(parts)
 
 def words(value):
     value=re.sub(r'([a-z0-9])([A-Z])',r'\1 \2',value)
     return re.findall(r'[a-z]+|\d+',value.casefold())
 
 def model_name(value):
-    tokens=[w for w in words(Path(value).stem) if w not in VARIANTS and not re.fullmatch(r'r\d+',w)]
+    # Strip the full archive suffix before tokenizing: Path.stem alone leaves
+    # '.7z' behind for .7z.001, which becomes the bogus model words '7 z'.
+    stem=re.sub(r'\.(?:7z|zip|rar)(?:\.\d{3,})?$','',str(value),flags=re.I)
+    if stem==str(value):stem=Path(value).stem
+    tokens=[w for w in words(stem) if w not in VARIANTS and not re.fullmatch(r'r\d+',w)]
     return ' '.join(tokens)
 
 def broad_archive(name):
@@ -103,7 +129,18 @@ def origins(store,release,records):
             if not broad_archive(archive):models.add(model)
     return by_name,models
 
-def grouping(record,source,models):
+def grouping(record,source,models,release=None):
+    if release:
+        normalized=[]
+        for item in source:
+            model=clean_model_name(item.get('model',''),release)
+            # A dated model archive is still a model when removing its known
+            # artist/month prefix leaves a specific name.
+            specific=bool(model and model!=item.get('model','') and not set(words(model))<=(GENERIC|MONTHS|{'release','collection','welcome','pack','rewards','bundle'}))
+            member=item.get('member','').replace('\\','/')
+            parent=clean_model_name(str(Path(member).parent),release)
+            normalized.append({**item,'model':model,'broad':item.get('broad',True) and not specific,'member':(parent+'/' if parent else '')+Path(member).name})
+        source=normalized;models={clean_model_name(m,release) for m in models};models.discard('')
     filename=next((s['original_name'] for s in source if s.get('original_name')),record['name'].split('--')[-1]);tokens=[w for w in words(Path(filename).stem) if w not in VARIANTS]
     candidates=[]
     for model in models:
@@ -259,7 +296,7 @@ def execute(collages,job,stopped=lambda:False,progress=lambda job:None):
                 if not feature or feature.get('version')!=FEATURE_VERSION:
                     data,checksum=collages.source(record);feature={**features(data),'sha256':checksum}
                     with collages.db() as db:db.execute('INSERT OR REPLACE INTO auto_features VALUES (?,?)',(record['id'],json.dumps(feature)))
-                group,confidence,reason,uncertain=grouping(record,origin[record['relative']],models)
+                group,confidence,reason,uncertain=grouping(record,origin[record['relative']],models,release)
                 ranking_name=next((s['original_name'] for s in origin[record['relative']] if s.get('original_name')),record['name'].split('--')[-1])
                 candidates.append({**record,**feature,'ranking_name':ranking_name,'group':group,'confidence':confidence,'reason':reason,'uncertain':uncertain})
             except (OSError,ValueError) as error:errors.append(record['name']+': '+str(error))

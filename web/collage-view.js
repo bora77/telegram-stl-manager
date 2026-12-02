@@ -226,7 +226,7 @@ el('open-release').onclick=async()=>{
   el('collage-grid').querySelectorAll('.slot').forEach(n=>n.remove());el('canvas-title').textContent='';
   const artist=folder.replace(/^[-! ]+/,'').trim()||folder,date=month.match(/(?:^|[^0-9])(20[0-9]{2}-(?:0[1-9]|1[0-2]))(?:$|[^0-9])/);
   const label=date?date[1]:month.toLowerCase().startsWith(artist.toLowerCase()+' ')?month.slice(artist.length).replace(/^[ _-]+/,''):month;
-  const filename=result.filename||artist+'-'+label+'.jpg';
+  const filename=result.filename||artist+' - '+label+'.jpg';
   history.replaceState(null,'','/collages?'+new URLSearchParams({folder,month,...batchScope,...(selectedArchive?{archive:selectedArchive}:{})}));
   el('workspace').hidden=false;el('empty-state').hidden=true;el('preview-details').hidden=true;el('destination').textContent=`${folder}/${month}/${filename} · Replaces the previous collage, keeping a local backup`;el('picker-status').textContent=`${folder} · ${month} · ${c.images.length} images`;
   listWarnings('scan-warnings',result.warnings);renderGallery();renderExports();changed();pollExports(c);

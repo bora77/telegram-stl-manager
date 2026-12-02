@@ -909,6 +909,27 @@ Logs/queue output can include creator names and file paths. Share only the relev
 error if asking for help; never attach authentication databases or NAS credentials.
 See [CATALOG.md](CATALOG.md) for the application workflow and implementation notes.
 
+## Archive filenames
+
+Organizer jobs run independently of Telegram/MMF/Gumroad queues, with their own
+Stop/Resume and progress. Download checks do not clear organizer results or wait
+for unrelated organization work. Only competing changes to the same release
+files are serialized; software updates still require all workers to be idle.
+
+Storage settings also offers an optional archive naming template. The default
+keeps original names. `{artist} - {month} - {model}` gives `Artist - YYYY-MM`
+when there is no separate model; extensions and multipart suffixes are retained.
+`{release}` and `{original}` are also supported. Existing matched files are
+renamed only by organizer Preview → Apply. The preview shows the proposed name;
+source filenames/message IDs remain in history. Upload release naming stays
+separate from final storage naming. Running jobs retain their saved settings.
+Applying a fresh preview automatically shelves any stopped job, keeping its
+recovery journal and completed-file history. A running organizer job still blocks another Apply.
+Organizer Apply uses the naming template for recognized collages too. Preview
+lists the old and new names; Apply preserves image bytes and updates saved sets
+and export records. Prepared distribution-release collages are protected from
+renaming so existing upload receipts remain valid. Image extraction is unchanged.
+
 ## Local collage Auto-fill
 
 Organize folders also offers **Create missing collages** on Apply and Resume

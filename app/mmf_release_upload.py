@@ -260,7 +260,7 @@ def enqueue(manager,payload):
             raise FileExistsError('This release is already uploading or queued.')
         row={'id':uuid.uuid4().hex,'preparation_id':plan['id'],'title':plan['title'],'destination':destination,'delivery':choice,'storage_mode':manager.store.config().get('release_draco_mode','off'),'state':'queued','message':'Preparing upload.','created_at':time.time(),'messages':[],
              'number':1+bool(plan.get('test_upload'))+sum(r['preparation_id']==plan['id'] for r in history)}
-        row['storage_config']={k:v for k,v in manager.store.config().items() if k in ('release_volume_mib','release_compression_level','release_compression_threads')}
+        row['storage_config']={k:v for k,v in manager.store.config().items() if k in ('release_volume_mib','release_compression_level','release_compression_threads','storage_naming_template')}
         if workflow:row['workflow']=workflow
         save(manager,row)
         if not active:launch(manager,row,lock)

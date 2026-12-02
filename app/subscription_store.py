@@ -41,6 +41,7 @@ class SubscriptionStore:
         data.setdefault('release_compression_level',7)
         data.setdefault('release_compression_threads',0)
         data.setdefault('release_draco_mode','off')
+        data.setdefault('storage_naming_template','')
         data.setdefault('release_metadata_privacy',True)
         data.setdefault('release_volume_mib',4000)
         data.setdefault('release_stl_cleaner','off')
@@ -116,6 +117,8 @@ class SubscriptionStore:
                 cotton_executable(self.root,cotton_level,cotton_directory)
             compression=payload.get('release_compression_level',current['release_compression_level'])
             draco=payload.get('release_draco_mode',current['release_draco_mode'])
+            from app.storage_naming import validate as validate_naming
+            naming=validate_naming(payload.get('storage_naming_template',current['storage_naming_template']))
             from app.draco_conversion import MODES,policy
             if draco not in MODES:raise ValueError('Choose a supported Draco conversion mode.')
             if draco!='off':policy(draco,self.root)
@@ -132,6 +135,7 @@ class SubscriptionStore:
             if type(adaptive) is not bool:raise ValueError('Choose whether adaptive parallel downloads are enabled.')
             data={'revision':current['revision']+1,'download_storage':storage,'mmf_beta_enabled':mmf_beta,'gumroad_beta_enabled':gumroad_beta,'gumroad_availability_interval_hours':gumroad_interval,'release_pad_destination':release_pad,'download_directory':str(directory),'download_servers':servers,'server_check_frequency':frequency,'server_speed_threshold_mbps':threshold,'download_bandwidth_target_mbps':target,'adaptive_downloads':adaptive,'availability_interval_hours':interval,'mmf_availability_interval_hours':mmf_interval,'release_compression_level':compression,'release_compression_threads':threads,'release_metadata_privacy':privacy,'release_volume_mib':volume,'release_stl_cleaner':cleaner,'release_cotton_level':cotton_level,'release_cotton_directory':cotton_directory}
             data['release_draco_mode']=draco
+            data['storage_naming_template']=naming
             self.atomic_write(self.config_path,data)
             return data
 
@@ -233,10 +237,10 @@ class SubscriptionStore:
         return {'tasks':tasks}
 
     def queue(self):
-        from app.folder_organizer import Organizer, ACTIVE
+        from app.folder_organizer import worker_busy
         run=self.runs.status()
         active=run['state'] in ('starting','scanning','downloading','extracting','copying','stopping')
-        organizer_active=Organizer(self).status()['state'] in ACTIVE
+        organizer_active=worker_busy(self)
         count=len(self.read()['subscriptions'])
         queue=self.history.queue(run.get('id'),progress_ids=run.get('restart_progress_ids'))
         from app.run_manager import corrupt_download, connection_retry_eligible

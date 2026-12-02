@@ -240,7 +240,9 @@ class Worker:
                     for companion in companions:self.stage_completed_part(companion,inputs,sub,month)
                     outputs,report=prepare(inputs/first,storage_work,identity,mode,config,storage_progress,self.stopped)
                     if report['converted']:
-                        stored=[self.move_one(output,sub,month,output.name) for output in outputs]
+                        from app.storage_naming import names as storage_names
+                        target_names=storage_names(outputs,sub['creator_folder'],month,config)
+                        stored=[self.move_one(output,sub,month,name) for output,name in zip(outputs,target_names)]
                         receipt={'identity':identity,'mode':mode,'outputs':stored,'conversion':report,'sources':archives}
                         for record in records:
                             original=json.loads(record['receipt'].read_text())
@@ -252,10 +254,22 @@ class Worker:
                     if report.get('nested_archives_unchanged'):self.warn(first+': nested archives retained without mesh conversion.')
                 self.update('extracting','Storage preparation complete.',storage_progress=None)
             if not delivered:
-                for record in records:
-                    result=self.move_one(record['staged'],sub,month,record['filename'])
+                from app.storage_naming import names as storage_names
+                target_names=storage_names([r['filename'] for r in records],sub['creator_folder'],month,config)
+                for record,target_name in zip(records,target_names):
+                    result=self.move_one(record['staged'],sub,month,target_name)
                     delivered.append(dict(result,id=record['id']))
+                if target_names!=[r['filename'] for r in records]:
+                    outputs=[{**r,'source_filename':original['filename']} for r,original in zip(delivered,records)]
+                    outputs.extend({'destination':r['original_destination'],'size':r['bytes_total'],'sha256':r['sha256'],'source_filename':r['filename']} for r in companions)
+                    if any(not o['sha256'] for o in outputs):raise ExtractionError('A previously stored companion needs checksum verification before renaming this set.')
+                    receipt={'identity':hashlib.sha256(json.dumps(outputs,sort_keys=True).encode()).hexdigest(),'mode':'off','outputs':outputs,
+                             'conversion':{'converted':[]},'naming_template':config.get('storage_naming_template',''),
+                             'sources':[{'filename':r['filename'],'size':r['staged'].stat().st_size if 'staged' in r else r['bytes_total'],'source_message_ids':[r['source_message_id']]} for r in records+companions]}
+                    for result in delivered:result['storage_receipt']=receipt
             self.history.complete_release(delivered,manifest,image_destination)
+            if delivered and delivered[0].get('storage_receipt',{}).get('naming_template'):
+                self.history.record_storage({'topic_url':sub['topic_url']},delivered[0]['storage_receipt']['sources'],delivered[0]['storage_receipt'])
             if storage_work:shutil.rmtree(storage_work,ignore_errors=True)
             # No volume is removed before the entire release commits together.
             for record in records:
@@ -264,12 +278,13 @@ class Worker:
             self.pause(records,error)
             raise
     def stage_completed_part(self,row,inputs,sub,month):
-        if row.get('storage_receipt'):raise ExtractionError('This older archive part was converted for storage. Redownload the complete original archive set to repair it; stored files were kept.')
+        if row.get('storage_receipt') and json.loads(row['storage_receipt']).get('conversion',{}).get('converted'):raise ExtractionError('This older archive part was converted for storage. Redownload the complete original archive set to repair it; stored files were kept.')
         base=Path(self.run['download_directory']);mount_identity(base)
         filename=row['filename']
         if Path(filename).name!=filename or filename in ('.','..'):raise ExtractionError('Invalid saved archive part name.')
-        source=base/sub['creator_folder']/existing_release_directory(base/sub['creator_folder'],month)/filename
-        if str(source)!=row['original_destination'] or any(path.is_symlink() for path in (source,*source.parents)):
+        directory=base/sub['creator_folder']/existing_release_directory(base/sub['creator_folder'],month)
+        source=Path(row['original_destination'])
+        if source.parent!=directory or any(path.is_symlink() for path in (source,*source.parents)):
             raise ExtractionError('Previously downloaded archive part needs review at its recorded destination: '+filename)
         imported_without_hash=row.get('origin')=='organizer' and row['sha256'] is None
         if not source.is_file() or source.stat().st_size!=row['bytes_total'] or (not imported_without_hash and not re.fullmatch('[0-9a-f]{64}',row['sha256'] or '')):

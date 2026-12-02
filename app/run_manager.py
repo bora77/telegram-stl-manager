@@ -96,9 +96,6 @@ class RunManager:
             if payload.get('mode','all') not in ('all','detected'):raise ValueError('Invalid download mode.')
             if payload.get('mode')=='detected' and not Availability(self.store).seed_download_run(run):
                 raise ValueError('Availability results no longer match your subscriptions. Use Check and download all.')
-            if not run.get('availability_checked_at'):
-                from app.folder_organizer import Organizer
-                Organizer(self.store).dismiss_finished()
             (self.root/'data/stop-request').unlink(missing_ok=True)
             self.store.atomic_write(self.path,run)
             with (self.root/'data/worker.log').open('ab') as log:

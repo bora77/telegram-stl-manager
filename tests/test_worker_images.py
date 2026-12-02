@@ -53,7 +53,7 @@ class WorkerImageTests(unittest.TestCase):
             self.assertEqual(worker.run['state'],'completed',worker.run['message'])
             self.assertEqual(calls,list(range(101,101+len(parts))))
             self.assertFalse(any(store.history.was_downloaded(i) for i in range(1,1+len(parts))))
-            self.assertEqual([p.read_bytes() for p in (base/'Example/2026-09/release_images').iterdir()],[image.read_bytes()])
+            self.assertEqual([p.read_bytes() for p in (base/'Example/Example 2026-09/release_images').iterdir()],[image.read_bytes()])
             self.assertEqual(store.history.batch_outcome(worker.batch)['unfinished_files'],0)
 
     def test_review_resume_reuses_verified_files_and_clears_previous_attempt_warnings(self):
@@ -83,7 +83,7 @@ class WorkerImageTests(unittest.TestCase):
             self.assertEqual(resumed.run['state'],'completed',resumed.run['message'])
             self.assertEqual(resumed.run['warnings'],[]);self.assertTrue(store.history.was_downloaded(1))
             self.assertFalse(store.queue()['can_resume']);self.assertEqual(store.queue()['run']['warnings'],[])
-            self.assertTrue((base/'Example/2026-09'/item['filename']).is_file())
+            self.assertTrue((base/'Example/Example 2026-09'/item['filename']).is_file())
 
     def test_duplicate_upload_selection_keeps_one_whole_set_and_retains_old_staging(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -189,7 +189,7 @@ class WorkerImageTests(unittest.TestCase):
             self.assertEqual(worker.run['state'],'completed',worker.run['message'])
             self.assertEqual(organizer.job['state'],'completed',organizer.job['message'])
             self.assertEqual(calls,[]);self.assertTrue(store.history.was_downloaded(100))
-            self.assertEqual((folder/'2026-09'/item['filename']).read_bytes(),original)
+            self.assertEqual((folder/'Example 2026-09'/item['filename']).read_bytes(),original)
 
     def test_same_month_reuses_identical_destination_when_download_finishes_first(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -218,11 +218,11 @@ class WorkerImageTests(unittest.TestCase):
             self.assertEqual(worker.run['state'],'completed',worker.run['message'])
             self.assertEqual(organizer.job['state'],'completed',organizer.job['message'])
             self.assertFalse((folder/item['filename']).exists())
-            self.assertEqual((folder/'2026-09'/item['filename']).read_bytes(),original)
-            self.assertEqual(len(list((folder/'2026-09/release_images').iterdir())),1)
+            self.assertEqual((folder/'Example 2026-09'/item['filename']).read_bytes(),original)
+            self.assertEqual(len(list((folder/'Example 2026-09/release_images').iterdir())),1)
             with store.history.connect() as db:
                 record=dict(db.execute('SELECT * FROM downloads WHERE source_message_id=100').fetchone())
-            self.assertEqual(record['state'],'downloaded');self.assertEqual(record['sha256'],digest(folder/'2026-09'/item['filename']))
+            self.assertEqual(record['state'],'downloaded');self.assertEqual(record['sha256'],digest(folder/'Example 2026-09'/item['filename']))
 
     def test_separately_posted_numbered_rars_reuse_verified_first_part_on_retry(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -267,8 +267,8 @@ class WorkerImageTests(unittest.TestCase):
                 after=dict(db.execute('SELECT * FROM downloads WHERE id=?',(first['id'],)).fetchone())
             self.assertEqual({key:after[key] for key in metrics},metrics)
             self.assertEqual(list((state/'staging').iterdir()),[])
-            for name,content in zip(names,contents):self.assertEqual((base/'Example/2026-09'/name).read_bytes(),content)
-            self.assertEqual(len(list((base/'Example/2026-09/release_images').glob('*.jpg'))),1)
+            for name,content in zip(names,contents):self.assertEqual((base/'Example/Example 2026-09'/name).read_bytes(),content)
+            self.assertEqual(len(list((base/'Example/Example 2026-09/release_images').glob('*.jpg'))),1)
 
     def test_numbered_independent_archives_still_each_extract_their_own_images(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -283,7 +283,7 @@ class WorkerImageTests(unittest.TestCase):
                 name=f'Example 2026-09 {message}.rar'
                 worker.transfer(sub,{'filename':name,'source_message_id':message,'message_url':sub['topic_url']+'/'+str(message)},'2026-09')
                 self.assertTrue(store.history.was_downloaded(message))
-            self.assertEqual(len(list((base/'Example/2026-09/release_images').glob('*.jpg'))),2)
+            self.assertEqual(len(list((base/'Example/Example 2026-09/release_images').glob('*.jpg'))),2)
             self.assertEqual(worker.numbered_rars,set())
 
     def test_numbered_archive_requires_confirmed_complete_set_and_is_scoped(self):
@@ -391,9 +391,9 @@ class WorkerImageTests(unittest.TestCase):
             worker.finish_pending(sub)
             self.assertTrue(all(store.history.was_downloaded(i) for i in range(1,len(parts)+1)))
             self.assertEqual(list((state/'staging').iterdir()),[])
-            delivered=list((base/'Example/2026-09/release_images').glob('preview__*.jpg'))
+            delivered=list((base/'Example/Example 2026-09/release_images').glob('preview__*.jpg'))
             self.assertEqual(len(delivered),1);self.assertEqual(delivered[0].read_bytes(),image.read_bytes())
-            for part in parts:self.assertEqual((base/'Example/2026-09'/part.name).read_bytes(),part.read_bytes())
+            for part in parts:self.assertEqual((base/'Example/Example 2026-09'/part.name).read_bytes(),part.read_bytes())
 
     def test_renamed_images_are_delivered_flat_without_warnings_and_reused(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -409,7 +409,7 @@ class WorkerImageTests(unittest.TestCase):
             worker.telegram=CLI();item={'filename':'Example 2026-09.zip','source_message_id':1,
                 'message_url':sub['topic_url']+'/1','bytes_total':len(original)}
             worker.transfer(sub,item,'2026-09')
-            folder=base/'Example/2026-09';images=list((folder/'release_images').iterdir())
+            folder=base/'Example/Example 2026-09';images=list((folder/'release_images').iterdir())
             self.assertEqual(len(images),1);self.assertTrue(images[0].is_file());self.assertNotIn(':',images[0].name)
             self.assertEqual(images[0].read_bytes(),b'original image bytes');self.assertEqual((folder/item['filename']).read_bytes(),original)
             with store.history.connect() as db:row=dict(db.execute('SELECT * FROM downloads WHERE source_message_id=1').fetchone())

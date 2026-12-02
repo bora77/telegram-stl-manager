@@ -24,14 +24,14 @@ class CollageSetTests(unittest.TestCase):
             self.assertEqual(len(result['files']),2)
             directory=image_dir.parent
             labels=photo_labels(root,directory)
-            self.assertEqual(labels['Example-2026-08-Model Set.jpg'],'Model Set')
-            self.assertEqual(labels['Example-2026-08-Release Overview.jpg'],'Collage')
+            self.assertEqual(labels['Example - 2026-08 - Model Set.jpg'],'Model Set')
+            self.assertEqual(labels['Example - 2026-08 - Release Overview.jpg'],'Collage')
             # Legacy manifests did not store labels; recover them from exports.
             legacy=json.loads((directory/MANIFEST).read_text())
             for file in legacy['files']:file.pop('label');file.pop('kind')
             (directory/MANIFEST).write_text(json.dumps(legacy))
             self.assertEqual(photo_labels(root,directory),labels)
-            self.assertTrue((directory/'Example-2026-08-Model Set.jpg').exists())
+            self.assertTrue((directory/'Example - 2026-08 - Model Set.jpg').exists())
             (directory/'unrelated.jpg').write_bytes(b'not part of the set')
             self.assertEqual(len(require_release_collages(directory/'release.7z')),2)
             self.assertEqual(require_release_collage(directory/'release.7z').name,result['files'][0]['filename'])

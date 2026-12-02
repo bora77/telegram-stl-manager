@@ -16,9 +16,9 @@ def save_batch_image(manager,directory):
     from app.release_batches import batch
     from app.mmf_release_prepare import downloaded
     from app.collage_sets import MANIFEST,FORMAT
-    from app.collages import collage_filename
+    from app.collages import existing_collage_path
     group=downloaded(manager);context=batch(manager,group,rows(manager))
-    image=directory/collage_filename({'folder':'Artist','month':directory.name})
+    image=existing_collage_path(directory,{'folder':'Artist','month':directory.name})
     (directory/MANIFEST).write_text(json.dumps({'format':FORMAT,'batch':context,'files':[
         {'filename':image.name,'size':image.stat().st_size,'sha256':digest(image)}]}))
 

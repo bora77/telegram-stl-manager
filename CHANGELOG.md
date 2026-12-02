@@ -1,5 +1,17 @@
 # Version history
 
+## 0.2.21
+
+- Add configurable storage filename templates for archives and organizer-managed collages. Omit the model section when absent, preserve multipart suffixes, and preview existing-file renames before applying them.
+- Clean collage model names by removing repeated artist/month prefixes, archive extensions and image-folder labels. Use consistent spaced filename separators while continuing to recognize older filenames.
+- Rename recognized collages without rerendering their images, updating saved-set references. Collages pinned by prepared distribution releases retain their names.
+- Safely consolidate identical archives received under different source names while preserving download identities and image history.
+- Automatically shelve stopped organizer jobs when applying a fresh preview, retaining their journals and completed-file records.
+- Keep organizer status, controls and results independent of download/platform queues. Availability checks can run during organization without hiding its results.
+- Fix completed organizer status failing to load after filename-only processing.
+
+Update using the optional in-app updater on Windows, or your Docker platform’s update launcher. Existing settings and history are retained; filename templates are optional and default to keeping original names.
+
 ## 0.2.20
 
 - Optionally create missing square collage sets while organizing: multi-image models get dedicated collages and single-image models share overviews, using the same Auto-fill as the editor. Existing collages and manual drafts are preserved; interrupted sets can be resumed.

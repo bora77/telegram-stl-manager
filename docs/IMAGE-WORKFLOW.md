@@ -145,7 +145,8 @@ See [CATALOG.md](CATALOG.md) for operation and verification details.
    Small source images produce a resolution notice.
 5. Click **Save collage** to render and deliver a new JPEG to the configured
    download folder at `artist/YYYY-MM/`, beside the release archives, named
-   `ARTIST-YYYY-MM.jpg` (for example `Example Artist-2026-08.jpg`). Saving a changed
+   `ARTIST - YYYY-MM.jpg` (for example `Example Artist - 2026-08.jpg`). Model/set
+   collages add ` - Model name` before `.jpg`. Older compact filenames remain recognized. Saving a changed
    collage replaces the previous saved collage after keeping a verified local
    backup. The page shows export status and transfer progress; failed
    exports offer **Retry save**. Completed versions offer **Download JPEG**.

@@ -12,6 +12,7 @@ from app.release_rules import baseline_month, default_creator_folder
 from app.run_manager import RunManager, normalize_run_warnings, current_run_warnings, update_run_outcome
 from app.release_images import image_warnings
 from app.source_scope import load_source
+from app.processing_protocol import SPACE as PROCESSING_FOLDER
 
 INCOMING = '!! 3D STLs - INCOMING'
 
@@ -42,6 +43,8 @@ class SubscriptionStore:
         data.setdefault('release_compression_threads',0)
         data.setdefault('release_draco_mode','off')
         data.setdefault('storage_naming_template','')
+        data.setdefault('processing_device','local')
+        data.setdefault('processing_fallback','wait')
         data.setdefault('release_metadata_privacy',True)
         data.setdefault('release_volume_mib',4000)
         data.setdefault('release_stl_cleaner','off')
@@ -119,6 +122,12 @@ class SubscriptionStore:
             draco=payload.get('release_draco_mode',current['release_draco_mode'])
             from app.storage_naming import validate as validate_naming
             naming=validate_naming(payload.get('storage_naming_template',current['storage_naming_template']))
+            device=payload.get('processing_device',current['processing_device'])
+            fallback=payload.get('processing_fallback',current['processing_fallback'])
+            if device!='local':
+                from app.processing import Processing
+                Processing(self.root).worker(device)
+            if fallback not in ('wait','local'):raise ValueError('Choose Wait or Process locally if the worker is offline.')
             from app.draco_conversion import MODES,policy
             if draco not in MODES:raise ValueError('Choose a supported Draco conversion mode.')
             if draco!='off':policy(draco,self.root)
@@ -136,6 +145,7 @@ class SubscriptionStore:
             data={'revision':current['revision']+1,'download_storage':storage,'mmf_beta_enabled':mmf_beta,'gumroad_beta_enabled':gumroad_beta,'gumroad_availability_interval_hours':gumroad_interval,'release_pad_destination':release_pad,'download_directory':str(directory),'download_servers':servers,'server_check_frequency':frequency,'server_speed_threshold_mbps':threshold,'download_bandwidth_target_mbps':target,'adaptive_downloads':adaptive,'availability_interval_hours':interval,'mmf_availability_interval_hours':mmf_interval,'release_compression_level':compression,'release_compression_threads':threads,'release_metadata_privacy':privacy,'release_volume_mib':volume,'release_stl_cleaner':cleaner,'release_cotton_level':cotton_level,'release_cotton_directory':cotton_directory}
             data['release_draco_mode']=draco
             data['storage_naming_template']=naming
+            data.update(processing_device=device,processing_fallback=fallback)
             self.atomic_write(self.config_path,data)
             return data
 
@@ -150,7 +160,7 @@ class SubscriptionStore:
         data.update(telegram_servers=server_view(self.root),download_backend='cli')
         try:
             with os.scandir(data['download_directory']) as entries:
-                data['folders']=sorted((e.name for e in entries if e.is_dir(follow_symlinks=False) and not e.name.startswith('- !')),key=str.casefold)
+                data['folders']=sorted((e.name for e in entries if e.is_dir(follow_symlinks=False) and not e.name.startswith('- !') and e.name.casefold()!=PROCESSING_FOLDER),key=str.casefold)
             data['available']=True
         except OSError:
             data['folders']=[];data['available']=False
@@ -187,6 +197,7 @@ class SubscriptionStore:
             folder = entry.get('creator_folder')
             if folder is None or isinstance(folder,str) and not folder.strip():folder=default_creator_folder(allowed[url]['name'])
             if not isinstance(folder,str):raise ValueError('Choose a creator folder below the configured download folder.')
+            if folder.casefold()==PROCESSING_FOLDER:raise ValueError('The processing workspace cannot be used as a creator folder.')
             if not folder or folder.strip()!=folder or folder in ('.','..') or re.search(r'[\\/<>:"|?*\x00-\x1f]',folder) or folder.endswith(('.', ' ')) or folder.startswith('- !'):
                 raise ValueError('Invalid creator folder.')
             if entry.get('layout') != 'monthly' or entry.get('month_basis') != 'release':

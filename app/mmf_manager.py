@@ -20,6 +20,7 @@ from app.file_delivery import deliver, release_lock, digest, DeliveryError
 from app.mmf_repack import repack, archive_name, VOLUME_BYTES, POLICY_VERSION, COMPRESSION_LEVEL
 from app.release_images import ExtractionError
 from app.mmf_source_layout import source_units, source_directory
+from app.processing_verification import remote_checks,image_delivery_batch
 
 
 def month_for(filename,label):
@@ -203,7 +204,7 @@ class MMFManager:
     def state(self,filesystem=True,release_keys=None,validate_collages=True):
         settings=self.get('settings',{'revision':0,'subscriptions':[]})
         job=self.get('job',{});active=self.busy()
-        if not active and job.get('phase') in ('reconnecting','checking','downloading','extracting','moving','starting','unpacking','repacking','verifying_archive','processing_pdfs','processing_metadata','converting_meshes','cleaning_stls'):
+        if not active and job.get('phase') in ('remote_waiting','remote_staging','remote_returning','remote_processing','reconnecting','checking','downloading','extracting','moving','starting','unpacking','repacking','verifying_archive','processing_pdfs','processing_metadata','converting_meshes','cleaning_stls'):
             job={**job,'phase':'interrupted','message':'Task interrupted. Resume the saved queue.'}
         checked=self.get('checked_at',0);attempt=self.get('attempted_at',0);interval=self.store.config()[self.provider+'_availability_interval_hours']*3600
         known=self.completed()-self.pending_redownload_keys();items=self.get('items',[]);releases(items,self.store.config()['download_directory'])
@@ -324,6 +325,8 @@ class MMFManager:
                 cid=str(sub.get('id'));folder=sub.get('folder');start=sub.get('start_month','')
                 if cid not in creators or cid in seen:raise MMFError('Select each '+self.label+' creator only once.')
                 if folder is None or isinstance(folder,str) and not folder.strip():folder=default_creator_folder(creators[cid]['name'])
+                from app.processing_protocol import SPACE
+                if isinstance(folder,str) and folder.casefold()==SPACE:raise MMFError('The processing workspace cannot be used as a creator folder.')
                 if not isinstance(folder,str) or not folder or folder in ('.','..') or re.search(r'[\\/<>:"|?*\x00-\x1f]',folder) or folder.strip()!=folder or (base/folder).is_symlink():raise MMFError('Choose a creator folder directly inside the download folder.')
                 if not isinstance(start,str) or (start and not re.fullmatch(r'20\d{2}-(0[1-9]|1[0-2])',start)):raise MMFError('Choose a starting month or All (archiving).')
                 seen.add(cid);rows.append({'id':self.id_type(cid),'name':creators[cid]['name'],'folder':folder,'start_month':start})
@@ -386,6 +389,8 @@ class MMFManager:
         return {'started':True}
     def stop(self):self.put('stop',True);return {'stopping':True}
     def stopped(self):return self.get('stop',False)
+    def verification_progress(self,phase,message,done,total):
+        self.progress(phase='verifying_inputs',message=message,bytes=done or 0,expected=total or 0,progress_unit='bytes',speed_mbps=0)
     def progress(self,**values):
         state=self.get('job',{});state.update(values);self.put('job',state)
     def check(self,scope=None):
@@ -536,11 +541,13 @@ class MMFManager:
                                   message='Extracting images · '+head['filename'],bytes=received or 0,expected=expected or 0,
                                   progress_unit='percent' if phase=='checking_parts' else 'bytes',speed_mbps=0)
                 provenance={}
-                images=extract_images(paths[head['key']],self.directory/'staging'/identity/'images'/unit_id,extraction,self.stopped,warnings=warnings,provenance=provenance)
+                from app.processing_tasks import context
+                images=extract_images(paths[head['key']],self.directory/'staging'/identity/'images'/unit_id,extraction,self.stopped,warnings=warnings,provenance=provenance,processing=context(self.store,inputs=[Path(o['path']) for o in outputs],base=base,status=lambda phase,message,done,total:self.progress(phase='extracting',message=message,bytes=done or 0,expected=total or 0,progress_unit='bytes')))
                 staged_images.extend(images);image_records=[]
-                for index,image in enumerate(images):
-                    dest,size,checksum=deliver(image,base,first['folder'],release_folder,f'{unit_id[:8]}-{index+1}--{image.name}',moving,subdirectories=('release_images',),release_directory=release_folder)
-                    image_records.append({'path':str(dest),'size':size,'sha256':checksum,'member_path':provenance.get(str(image),'')})
+                with image_delivery_batch():
+                    for index,image in enumerate(images):
+                        dest,size,checksum=deliver(image,base,first['folder'],release_folder,f'{unit_id[:8]}-{index+1}--{image.name}',moving,subdirectories=('release_images',),release_directory=release_folder)
+                        image_records.append({'path':str(dest),'size':size,'sha256':checksum,'member_path':provenance.get(str(image),'')})
                 manifest={'id':unit_id,'kind':'original_archives','outputs':outputs,'images':image_records,
                           'source_keys':[i['key'] for i in unit],'release_key':release_key(first),
                           'release_name':head['object_name'],'release_folder':release_folder}
@@ -553,6 +560,7 @@ class MMFManager:
         for path in [*paths.values(),*staged_images]:
             if path.exists():path.unlink()
 
+    @remote_checks
     def download(self):
         client=self.client();queue=self.get('queue',[]);known=self.completed()-self.pending_redownload_keys();base=self.get('run_base');errors=[];run_warnings=[];done=sum(i['key'] in known for i in queue)
         groups=releases(queue,base)

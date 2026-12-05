@@ -13,6 +13,7 @@ from app.mmf_repack import repack, archive_name, POLICY_VERSION
 from app.mmf_images import fetch_images
 from app.release_images import safe_component, volume_key
 from app.telegram_cli import require_release_collage, CLIError
+from app.processing_verification import remote_checks,current,image_delivery_batch
 
 
 def rows(manager):
@@ -26,6 +27,7 @@ def save(manager, plan):
         db.execute('INSERT OR REPLACE INTO telegram_preparations VALUES (?,?)',(plan['id'],json.dumps(plan)))
 
 
+@remote_checks
 def cleanup_published_sources(manager,plan):
     """Remove only unchanged, packaged originals after confirmed publication."""
     if not plan.get('publication') or not plan.get('items') or not plan.get('outputs'):return
@@ -309,6 +311,7 @@ def start_images(manager, payload,from_mmf=False):
     return {'started':True}
 
 
+@remote_checks
 def prepare_images(manager, key,from_mmf=False):
     from app.release_images import extract_images
     group=[i for i in downloaded(manager) if i['release_key']==key]
@@ -356,11 +359,13 @@ def prepare_images(manager, key,from_mmf=False):
             images=[];provenance={}
             if outputs and not from_mmf:
                 sources=[verified(r['path'],r,base) for r in outputs]
-                images=extract_images(sorted(sources)[0],work/mid,progress,manager.stopped,warnings=warnings,provenance=provenance)
-            for index,image in enumerate(images):
-                progress('moving_images',index,len(images))
-                dest,size,checksum=deliver(image,base,first['folder'],first['release_folder'],mid[:8]+'-'+str(index)+'--'+image.name,lambda n,total:progress('moving_images',index,len(images),n,total),subdirectories=('release_images',),release_directory=first['release_folder'])
-                records.append({'path':str(dest),'size':size,'sha256':checksum,'member_path':provenance.get(str(image),'')})
+                from app.processing_tasks import context
+                images=extract_images(sorted(sources)[0],work/mid,progress,manager.stopped,warnings=warnings,provenance=provenance,processing=context(manager.store,inputs=sources,base=base,status=lambda phase,message,done,total:manager.progress(phase='extracting',message=message,bytes=done or 0,expected=total or 0,progress_unit='bytes')))
+            with image_delivery_batch():
+                for index,image in enumerate(images):
+                    progress('moving_images',index,len(images))
+                    dest,size,checksum=deliver(image,base,first['folder'],first['release_folder'],mid[:8]+'-'+str(index)+'--'+image.name,lambda n,total:progress('moving_images',index,len(images),n,total),subdirectories=('release_images',),release_directory=first['release_folder'])
+                    records.append({'path':str(dest),'size':size,'sha256':checksum,'member_path':provenance.get(str(image),'')})
         manager.put('prepared_images:'+key,{'images':records,'keys':[i['key'] for i in group]})
         manager.progress(phase='complete',message=('Images ready. Create and save a collage next.' if records else 'No images found in '+getattr(manager,'label','MMF')+' galleries.' if from_mmf else 'No images found in the archives. You can download images from '+getattr(manager,'label','MMF')+'.'),warnings=warnings,speed_mbps=0)
 
@@ -409,6 +414,8 @@ def start(manager,payload,synchronous=False):
         plan['delivery']=payload.get('delivery')
         plan.setdefault('compression_level',config.get('release_compression_level',7))
         plan['compression_threads']=config.get('release_compression_threads',0)
+        plan.setdefault('processing_device',config.get('processing_device','local'))
+        plan.setdefault('processing_fallback',config.get('processing_fallback','wait'))
         plan.setdefault('storage_mode',config.get('release_draco_mode','off'))
         plan['draco_mode']='off'
         plan['metadata_privacy']=config.get('release_metadata_privacy',True)
@@ -432,11 +439,19 @@ def start(manager,payload,synchronous=False):
     return {'started':True}
 
 
-def verified(path,receipt,base,progress=None):
+def verified(path,receipt,base,progress=None,*,check_hash=True):
     path=Path(path)
     if path.is_symlink() or not path.resolve(strict=True).is_relative_to(Path(base).resolve(strict=True)):
         raise ValueError('Prepared input is outside the configured download folder.')
-    if progress:
+    if not check_hash:
+        if path.stat().st_size!=receipt['size'] or not re.fullmatch('[a-f0-9]{64}',receipt.get('sha256','')):raise ValueError('Downloaded input metadata changed or has no verified checksum: '+path.name)
+        if progress:progress(receipt['size'])
+        return path
+    if current():
+        verifier=current()
+        report=verifier.files([path],[receipt['sha256']],progress=(lambda phase,message,done,total:progress(done or 0)) if progress else None)
+        actual=report[0]['sha256']
+    elif progress:
         checksum=hashlib.sha256();count=0
         with path.open('rb') as stream:
             while chunk:=stream.read(1024*1024):
@@ -448,8 +463,10 @@ def verified(path,receipt,base,progress=None):
     return path
 
 
+@remote_checks
 def execute(manager,plan):
     config=manager.store.config()
+    remote_selected=plan.get('processing_device','local')!='local'
     compression=plan.get('compression_level',config.get('release_compression_level',7))
     threads=plan.get('compression_threads',config.get('release_compression_threads',0))
     metadata_privacy=plan.get('metadata_privacy',config.get('release_metadata_privacy',True))
@@ -507,7 +524,7 @@ def execute(manager,plan):
                             speed_mbps=round((checked+n)/max(now-started,.001)/1e6,2))
                         last_report[0]=now
                 checking(0,True)
-                outputs.append(verified(receipt['path'],receipt,plan['base'],checking));checked+=receipt['size']
+                outputs.append(verified(receipt['path'],receipt,plan['base'],checking,**({'check_hash':False} if remote_selected else {})));checked+=receipt['size']
             outputs.sort();prefixes=manifest.get('source_prefixes',{})
             for r in manifest.get('images',[]):images[r['path']]=r
             if manifest.get('kind')=='original_archives':
@@ -535,12 +552,36 @@ def execute(manager,plan):
                 if image.is_symlink() or not image.is_file():raise ValueError('Invalid release image: '+image.name)
                 image_paths.add(str(image))
         if image_paths or draco_mode!='off':reusable=None
+        remote_outputs=False
         if reusable:
+            if remote_selected:
+                for manifest in manifests.values():
+                    for receipt in manifest['outputs']:verified(receipt['path'],receipt,plan['base'])
             packed=reusable
             manager.progress(phase='moving',message='Reusing verified archive · '+plan['title'],bytes=0,expected=0)
         else:
             identity=hashlib.sha256((plan['id']+json.dumps(sorted(plan['keys']))).encode()).hexdigest()
-            packed=repack(sources[0]['path'],work/'packed',identity,progress,manager.stopped,compression_level=compression,compression_threads=threads,metadata_privacy=metadata_privacy,metadata_progress=metadata_progress,pdf_progress=pdf_progress,volume_bytes=volume_bytes,sources=sources,release_name=plan['title'],stl_cleaner=cleaner,cotton_level=cotton_level,cotton_directory=cotton_directory,cleaner_progress=cleaning_progress,release_images=sorted(image_paths),draco_mode=draco_mode,draco_progress=draco_progress)
+            packed=None
+            if plan.get('processing_device','local')!='local':
+                from app.processing import remote_repack
+                cotton_options={}
+                if cleaner=='cotton':
+                    from app.stl_cleaner import cotton_executable
+                    cotton_options={'cotton_level':cotton_level,'cotton_sha256':digest(cotton_executable(manager.root,cotton_level,cotton_directory))}
+                def remote_progress(phase,message,done,total):
+                    manager.progress(phase=phase,message=message,bytes=done or 0,expected=total or 0,progress_unit='bytes' if phase in ('remote_staging','remote_returning') else 'percent',speed_mbps=0)
+                packed=remote_repack(manager.root,plan['base'],plan['processing_device'],plan.get('processing_fallback','wait'),sources,sorted(image_paths),
+                                     [r for manifest in manifests.values() for r in manifest['outputs']],work/'packed',identity,
+                                     {'compression_level':compression,'compression_threads':threads,'metadata_privacy':metadata_privacy,'volume_bytes':volume_bytes,'release_name':plan['title'],'stl_cleaner':cleaner,**cotton_options},remote_progress,manager.stopped)
+                remote_outputs=packed is not None
+            if packed is None:
+                if remote_selected:
+                    # The worker normally hashes inputs while staging. If it
+                    # was offline and local fallback was explicitly permitted,
+                    # perform the original local verification before packaging.
+                    for manifest in manifests.values():
+                        for receipt in manifest['outputs']:verified(receipt['path'],receipt,plan['base'])
+                packed=repack(sources[0]['path'],work/'packed',identity,progress,manager.stopped,compression_level=compression,compression_threads=threads,metadata_privacy=metadata_privacy,metadata_progress=metadata_progress,pdf_progress=pdf_progress,volume_bytes=volume_bytes,sources=sources,release_name=plan['title'],stl_cleaner=cleaner,cotton_level=cotton_level,cotton_directory=cotton_directory,cleaner_progress=cleaning_progress,release_images=sorted(image_paths),draco_mode=draco_mode,draco_progress=draco_progress)
         if not reusable:
             plan['draco']=json.loads((work/'packed/repack.json').read_text()).get('draco')
         for record in manager.get('prepared_images:'+plan['release_key'],{}).get('images',[]):
@@ -552,7 +593,7 @@ def execute(manager,plan):
             manager.progress(phase='moving',message='Saving release · '+plan['title'],bytes=n,expected=total,progress_unit='bytes',speed_mbps=0)
         for index,path in enumerate(packed,1):
             if manager.stopped():raise ValueError('Preparation stopped. Use the preparation button to resume.')
-            dest,size,checksum=deliver(path,plan['base'],plan['folder'],plan['release_folder'],plan['title']+'.7z'+(f'.{index:03}' if len(packed)>1 else ''),moving,subdirectories=sub,release_directory=plan['release_folder']);outputs.append({'path':str(dest),'size':size,'sha256':checksum})
+            dest,size,checksum=deliver(path,plan['base'],plan['folder'],plan['release_folder'],plan['title']+'.7z'+(f'.{index:03}' if len(packed)>1 else ''),moving,subdirectories=sub,release_directory=plan['release_folder'],**({'prefer_link':True} if remote_outputs else {}));outputs.append({'path':str(dest),'size':size,'sha256':checksum})
         for r in images.values():
             path=verified(r['path'],r,plan['base'])
             deliver(path,plan['base'],plan['folder'],plan['release_folder'],path.name,moving,subdirectories=(*sub,'release_images'),release_directory=plan['release_folder'])
@@ -562,6 +603,10 @@ def execute(manager,plan):
         plan.update(state='complete',metadata_privacy=metadata_privacy,stl_cleaner=cleaner,cotton_level=cotton_level,compression_level=compression,volume_bytes=volume_bytes,outputs=outputs,directory=str(Path(plan['base'])/plan['folder']/plan['release_folder']/Path(*sub)),completed_at=time.time(),collage_included=True)
         save(manager,plan)
         manager.progress(phase='complete',message=plan['title']+' prepared',bytes=100,expected=100)
+        if remote_outputs:
+            from app.processing import acknowledge
+            try:acknowledge(manager.root,plan['base'],work/'packed')
+            except (OSError,ValueError):manager.progress(warnings=['Release saved; temporary worker output cleanup will need retry when shared storage reconnects.'])
         conversion=plan.get('draco') or {}
         if draco_mode!='off':
             warnings=[r['name']+': '+r['reason'] for r in conversion.get('skipped',[])]

@@ -129,8 +129,9 @@ class OrganizerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             store=SubscriptionStore(configure_source(temp));organizer=Organizer(store)
             store.atomic_write(organizer.path,{'id':'test','state':'starting','heartbeat':__import__('time').time(),
+                'creator_folder':'Example','base':str(Path(temp)/'incoming'),
                 'creator':'Example','topic_url':'https://t.me/c/123456789/200','attachments':[],'warnings':[],
-                'files':[{'filename':'Example 2026-01.zip','size':1024,'action':'move'}]})
+                'files':[{'filename':'Example 2026-01.zip','source':'Example 2026-01.zip','size':1024,'action':'move'}]})
             class UI:
                 def __init__(self):self.opens=0
                 def list_files(self,topic,stopped,status,on_files=None):

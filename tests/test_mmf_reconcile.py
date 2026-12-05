@@ -1,6 +1,7 @@
 import unittest
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock
 from app.mmf_manager import MMFManager, file_in_scope
 from app.mmf_reconcile import match
@@ -33,6 +34,7 @@ class ReconcileTests(unittest.TestCase):
     def test_download_only_transfers_unrecorded_independent_archives(self):
         with tempfile.TemporaryDirectory() as tmp:
             manager = MMFManager.__new__(MMFManager)
+            manager.store=SimpleNamespace(config=lambda:{'processing_device':'local'})
             manager.directory = Path(tmp)
             common = dict(creator_id='artist', creator='Artist', folder='Artist',
                           release='August 2026', object_id=1, size=123, updated_at='today')

@@ -13,6 +13,8 @@ import time
 import zipfile
 import zlib
 import lzma
+import sys
+import threading
 
 IMAGES = {'.jpg', '.jpeg', '.jpe', '.png', '.webp', '.gif', '.bmp', '.tif', '.tiff',
           '.avif', '.heic', '.heif', '.svg', '.tga', '.dds', '.psd', '.ico', '.exr', '.hdr'}
@@ -40,6 +42,13 @@ def is_image_attachment(item):
 class ExtractionError(RuntimeError):
     pass
 
+class ArchiveMemoryError(ExtractionError):
+    pass
+
+def decoder_threads():
+    from app.image_parallel import hardware
+    return '-mmt='+str(max(1,min(256,hardware()['available_cpus'])))
+
 
 class ArchiveReadError(ExtractionError):
     def __init__(self, archive, output):
@@ -54,6 +63,8 @@ class MissingVolumeError(ExtractionError):
 
 
 def archive_error(text, archive):
+    if re.search(r'not enough memory|cannot allocate memory|can.t allocate.*memory|E_OUTOFMEMORY',text,re.I):
+        return ArchiveMemoryError('Archive decoding exceeded its memory allowance; original files retained.')
     header=text.split('----------\n',1)[0]
     match=re.search(r'^ERROR = Missing volume : ([^\r\n]+)$',header,re.M)
     if match and match[1] not in ('.','..') and not re.search(r'[\\/<>:"|?*\x00-\x1f]',match[1]):
@@ -172,7 +183,19 @@ def _limits():
     os.nice(10)
 
 
-def command(args, work, stopped, tick=lambda: None, percent=None, *, executable=None, timeout=3600, cwd=None):
+def command(args, work, stopped, tick=lambda: None, percent=None, *, executable=None, timeout=3600, cwd=None,memory_limit=None):
+    args=list(args)
+    while True:
+        try:return _command_once(args,work,stopped,tick,percent,executable=executable,timeout=timeout,cwd=cwd,memory_limit=memory_limit)
+        except ArchiveMemoryError:
+            option=next((x for x in args if x.startswith('-mmt=')),None)
+            if not args or args[0] not in ('x','t') or option is None:raise
+            from app.image_parallel import hardware
+            threads=hardware()['available_cpus'] if option=='-mmt=on' else int(option.split('=',1)[1])
+            if threads<=1:raise
+            args=[f'-mmt={max(1,threads//2)}' if x==option else x for x in args]
+
+def _command_once(args, work, stopped, tick=lambda: None, percent=None, *, executable=None, timeout=3600, cwd=None,memory_limit=None):
     if stopped():raise ExtractionError('Stopped by request; downloaded archives kept locally.')
     encoding_args=[] if executable else ['-sccUTF-8']
     # Ubuntu's base 7zip package can list RAR files but needs the separate
@@ -180,8 +203,15 @@ def command(args, work, stopped, tick=lambda: None, percent=None, *, executable=
     executable = executable or (str(BUNDLED_7ZIP) if BUNDLED_7ZIP.is_file() else shutil.which('7z') or shutil.which('7zz'))
     if not executable:raise ExtractionError('7-Zip is required for image extraction; archive kept locally.')
     with tempfile.TemporaryFile(dir=work) as log:
-        child = subprocess.Popen([executable, *encoding_args, *args], stdin=subprocess.DEVNULL, stdout=log,
-                                 stderr=subprocess.STDOUT, env=dict(os.environ, LC_ALL='C.UTF-8'), preexec_fn=_limits, cwd=cwd)
+        # preexec_fn can deadlock after fork in a multithreaded worker. Keep the
+        # same limits, but apply them in a fresh single-threaded helper process.
+        if memory_limit is not None and (not args or args[0]!='a' or type(memory_limit) is not int or memory_limit<256*1024**2):raise ExtractionError('Invalid compression memory allowance.')
+        threaded=threading.active_count()>1 or memory_limit is not None
+        helper=[sys.executable,str(Path(__file__).with_name('limited_exec.py'))]
+        if memory_limit is not None:helper+=['--memory-limit',str(memory_limit)]
+        argv=(helper if threaded else [])+[executable,*encoding_args,*args]
+        child = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=log,
+                                 stderr=subprocess.STDOUT, env=dict(os.environ, LC_ALL='C.UTF-8'), preexec_fn=None if threaded else _limits, cwd=cwd)
         started = time.monotonic()
         offset = 0
         tail = b''
@@ -208,6 +238,7 @@ def command(args, work, stopped, tick=lambda: None, percent=None, *, executable=
             output = log.read(MAX_LISTING + 1)
             if len(output) > MAX_LISTING:raise ExtractionError('Archive listing is too large to process safely.')
             text = output.decode('utf-8', errors='strict')
+            if child.returncode==8:raise ArchiveMemoryError('Archive operation exceeded its memory allowance; original files retained.')
             if child.returncode:
                 raise archive_error(text,args[-1])
             pulse()
@@ -364,7 +395,7 @@ def recover_members(source, members, selected, work, stopped, progress, warn, er
         for entry in selected:
             check();include.write_text(entry['name']+'\n')
             try:
-                command(['x','-bd','-bb0','-mmt=2','-y','-p-','-spd','-scsUTF-8',
+                command(['x','-bd','-bb0',decoder_threads(),'-y','-p-','-spd','-scsUTF-8',
                          '-o'+str(members),'-i@'+str(include),'--',str(source)],work,stopped,check)
                 kept.append(entry)
             except ArchiveReadError:
@@ -431,8 +462,13 @@ def extract_mapped_member(source, entry, target, work, stopped, tick):
         raise
 
 
-def extract_images(archive, work, progress=lambda *args: None, stopped=lambda: False, *, warnings=None, name_changes=None, provenance=None):
+def extract_images(archive, work, progress=lambda *args: None, stopped=lambda: False, *, warnings=None, name_changes=None, provenance=None,processing=None):
     """Return extracted image paths. Originals are never modified or deleted."""
+    from app.processing_tasks import enabled
+    if enabled(processing):
+        from app.processing_tasks import extract
+        result=extract(processing,archive,work,progress,stopped,warnings,name_changes,provenance)
+        if result is not None:return result
     archive = Path(archive).resolve(strict=True);work = Path(work)
     output = work / 'output';output.mkdir(parents=True, exist_ok=True)
     results = []
@@ -466,7 +502,7 @@ def extract_images(archive, work, progress=lambda *args: None, stopped=lambda: F
                 progress('checking_parts', len(results), None, checked or 0, 100 if checked is not None else None)
             checking()
             if not complete_split_7z(source, header, internal_aliases=internal_aliases):
-                try:command(['t', '-bsp1', '-bb0', '-mmt=2', '-p-', '--', str(source)], work, stopped, checking, percent)
+                try:command(['t', '-bsp1', '-bb0', decoder_threads(), '-p-', '--', str(source)], work, stopped, checking, percent)
                 except ArchiveReadError:
                     if warnings is None:raise
                     warn(source.name+': archive integrity check found damage; keeping only verifiable images.')
@@ -492,7 +528,7 @@ def extract_images(archive, work, progress=lambda *args: None, stopped=lambda: F
                 progress('extracting', count, len(image_entries), done, total)
             try:
                 if ordinary:
-                    command(['x', '-bd', '-bb0', '-mmt=2', '-y', '-p-', '-spd', '-scsUTF-8',
+                    command(['x', '-bd', '-bb0', decoder_threads(), '-y', '-p-', '-spd', '-scsUTF-8',
                              '-o' + str(members), '-i@' + str(include), '--', str(source)], work, stopped, tick)
             except ArchiveReadError as error:
                 if warnings is None:raise

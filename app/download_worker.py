@@ -16,6 +16,7 @@ from app.telegram_cli import TelegramCLI, CLIError as WorkerError, STATE, CLI_ST
 from app.release_rules import release_month, in_scope, existing_release_directory
 from app.download_plan import DownloadPlan
 from app.transfer_metrics import TransferMeter
+from app.processing_verification import remote_checks,image_delivery_batch
 from app.file_delivery import deliver, mount_identity, digest, release_lock
 from app.release_images import extract_images, ExtractionError, MissingVolumeError, volume_key, flat_image_name, listing, is_image_attachment, image_warnings
 
@@ -46,6 +47,8 @@ class Worker:
         with self.history.connect() as db:db.execute("UPDATE downloads SET state='queued',error=NULL,bytes_downloaded=? WHERE id=?",(record['staged'].stat().st_size,record['id']))
         self.update('downloading','Archive part ready locally; collecting the remaining parts · '+record['filename'])
     def stopped(self):return (ROOT/'data/stop-request').exists()
+    def verification_progress(self,phase,message,done,total):
+        self.update(self.run.get('state','extracting'),message)
     def update(self,state,message,**extra):
         self.run.update(state=state,message=message,**extra);self.store.atomic_write(self.path,self.run)
     def warn(self,message):
@@ -55,6 +58,7 @@ class Worker:
         with self.history.connect() as db:
             for record in records:
                 db.execute("UPDATE downloads SET state='paused',error=? WHERE id=? AND state!='downloaded'",(str(error),record['id']))
+    @remote_checks
     def transfer(self,sub,item,month,downloaded=None):
         if is_image_attachment(item):self.exclude_image(sub,item);return
         filename=item['filename']
@@ -152,6 +156,7 @@ class Worker:
         destination,size,checksum=deliver(source,self.run['download_directory'],sub['creator_folder'],month,filename,copy_progress,copy_phase,subdirectories=subdirectories,release_directory=existing_release_directory(Path(self.run['download_directory'])/sub['creator_folder'],month))
         move_result=move_result or {'seconds':None,'average':None}
         return {'destination':str(destination),'size':size,'sha256':checksum,'move_seconds':move_result['seconds'],'move_average_bps':move_result['average']}
+    @remote_checks
     def finish_release(self,records):
         sub=records[0]['sub'];month=records[0]['month'];key=lambda name:self.archive_key(name,sub,month)
         records=sorted(records,key=lambda r:key(r['filename'])[1]);first=records[0]['filename']
@@ -213,13 +218,15 @@ class Worker:
                         last_update=now;last_stage=stage
                         label={'listing':'Reading archive contents','checking_parts':'Checking split archive integrity','extracting':'Extracting release images','complete':'Image extraction complete'}[stage]
                         self.update('extracting',label+' · '+first,current_creator=sub['creator'],extraction_stage=stage,images_done=count,images_total=total,extraction_bytes=done,extraction_total=expected,extraction_seconds=now-started)
-                    images=extract_images(inputs/first,work/'images',extraction_progress,self.stopped)
+                    from app.processing_tasks import context
+                    images=extract_images(inputs/first,work/'images',extraction_progress,self.stopped,processing=context(self.store,inputs=[inputs/name for name in names],base=self.run['download_directory'],status=lambda phase,message,done,total:self.update('extracting',message,extraction_stage=phase,extraction_bytes=done,extraction_total=total)))
                     manifest=[]
-                    for image in images:
-                        relative=image.relative_to(work/'images'/'output')
-                        name=flat_image_name(first,relative)
-                        result=self.move_one(image,sub,month,name,('release_images',))
-                        manifest.append({'path':name,'source_path':str(relative),'size':result['size'],'sha256':result['sha256']})
+                    with image_delivery_batch():
+                        for image in images:
+                            relative=image.relative_to(work/'images'/'output')
+                            name=flat_image_name(first,relative)
+                            result=self.move_one(image,sub,month,name,('release_images',))
+                            manifest.append({'path':name,'source_path':str(relative),'size':result['size'],'sha256':result['sha256']})
             self.history.record_image_extraction(sub['topic_url'],archives,manifest,image_destination,
                                                  warnings=saved['warnings'] if saved else ())
             delivered=[]
@@ -238,7 +245,8 @@ class Worker:
                     inputs=Path(temporary)
                     for record in records:os.link(record['staged'],inputs/record['filename'])
                     for companion in companions:self.stage_completed_part(companion,inputs,sub,month)
-                    outputs,report=prepare(inputs/first,storage_work,identity,mode,config,storage_progress,self.stopped)
+                    from app.processing_tasks import context
+                    outputs,report=prepare(inputs/first,storage_work,identity,mode,config,storage_progress,self.stopped,processing=context(self.store,inputs=[inputs/r['filename'] for r in records+companions],config=config,base=self.run['download_directory']))
                     if report['converted']:
                         from app.storage_naming import names as storage_names
                         target_names=storage_names(outputs,sub['creator_folder'],month,config)

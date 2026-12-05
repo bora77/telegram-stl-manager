@@ -9,7 +9,7 @@ from app.release_images import command, listing, safe_component, member_path, sp
 
 VOLUME_BYTES=4000*1024*1024  # 7-Zip's 4000M (MiB) volume size.
 COMPRESSION_LEVEL=7
-POLICY_VERSION=10
+POLICY_VERSION=12
 
 
 def is_metadata_file(name):
@@ -26,7 +26,7 @@ def archive_name(filename):
     return safe_component(stem)+'.7z'
 
 
-def repack(source,work,identity,progress=lambda *args:None,stopped=lambda:False,*,volume_bytes=VOLUME_BYTES,compression_level=COMPRESSION_LEVEL,sources=None,release_name=None,stl_cleaner="off",cotton_level=0,cotton_directory="",cleaner_progress=None,release_images=None,compression_threads=0,metadata_privacy=True,metadata_progress=None,pdf_progress=None,draco_mode='off',draco_progress=None,storage_only=False):
+def repack(source,work,identity,progress=lambda *args:None,stopped=lambda:False,*,volume_bytes=VOLUME_BYTES,compression_level=COMPRESSION_LEVEL,sources=None,release_name=None,stl_cleaner="off",cotton_level=0,cotton_directory="",cleaner_progress=None,release_images=None,compression_threads=0,metadata_privacy=True,metadata_progress=None,pdf_progress=None,draco_mode='off',draco_progress=None,storage_only=False,capacity_path=None):
     if type(compression_level) is not int or compression_level not in (0,1,3,5,7,9):raise ValueError('Invalid compression level.')
     if type(compression_threads) is not int or not 0<=compression_threads<=256:raise ValueError('Invalid compression thread count.')
     threading_option='-mmt='+('on' if compression_threads==0 else str(compression_threads))
@@ -42,6 +42,7 @@ def repack(source,work,identity,progress=lambda *args:None,stopped=lambda:False,
         executable=cotton_executable(Path(__file__).resolve().parent.parent,cotton_level,cotton_directory)
         cleaner_policy['executable_sha256']=digest(executable)
     source=Path(source).resolve(strict=True);work=Path(work).resolve();work.mkdir(parents=True,exist_ok=True)
+    def free_space():return min(shutil.disk_usage(work).free,shutil.disk_usage(capacity_path).free) if capacity_path else shutil.disk_usage(work).free
     receipt=work/'repack.json';name=safe_component(release_name)+'.7z' if release_name else archive_name(source.name)
     sources=sources or [{'path':source,'folder':''}]
     image_receipts=[]
@@ -95,7 +96,7 @@ def repack(source,work,identity,progress=lambda *args:None,stopped=lambda:False,
                 total=sum(e['size'] for e in entries);release_total+=total
                 if len(all_entries)+len(entries)>100000 or release_total>500*1024**3:raise ExtractionError('Release exceeds the local repackaging limit.')
                 if len(entries)>100000 or total>500*1024**3:raise ExtractionError('Release exceeds the local repackaging limit; source retained.')
-                if shutil.disk_usage(work).free<total*2+release_total-total+RESERVE:raise ExtractionError('Not enough local space to unpack and repack the release; source retained.')
+                if free_space()<total*2+release_total-total+RESERVE:raise ExtractionError('Not enough local space to unpack and repack the release; source retained.')
                 if not entries:raise ExtractionError('Archive contains no files to repackage.')
                 mapped={}
                 for entry in entries:
@@ -179,8 +180,11 @@ def repack(source,work,identity,progress=lambda *args:None,stopped=lambda:False,
         if storage_only and not conversion['converted']:
             staged=work/'repack.json.tmp';staged.write_text(json.dumps({'storage_only':True,'unchanged':True,'draco':conversion,'outputs':[]}));staged.replace(receipt)
             return [source]
+        from app.compression import resources
+        compression_resources=resources(compression_level,compression_threads,sum(all_entries.values()))
+        (work/'compression.json').write_text(json.dumps(compression_resources))
         progress('repacking',0)
-        command(['a','-t7z','-mx='+str(compression_level),threading_option,'-ms=off','-mtc=off','-mta=off','-mtm=off','-bsp1','-bb0','-v'+str(volume_bytes)+'b','--',str(output/name),'.'],temporary,stopped,percent=lambda n:progress('repacking',n),timeout=14400,cwd=members)
+        command(['a','-t7z','-mx='+str(compression_level),*compression_resources['flags'],'-mtc=off','-mta=off','-mtm=off','-bsp1','-bb0','-v'+str(volume_bytes)+'b','--',str(output/name),'.'],temporary,stopped,percent=lambda n:progress('repacking',n),timeout=14400,cwd=members,memory_limit=compression_resources['memory_limit'])
         parts=sorted(output.iterdir())
         if not parts or any(p.stat().st_size>volume_bytes for p in parts):raise ExtractionError('Repacked volume size exceeds the configured limit.')
         if len(parts)==1 and parts[0].name==name+'.001':parts[0].rename(output/name);parts=[output/name]
@@ -192,6 +196,7 @@ def repack(source,work,identity,progress=lambda *args:None,stopped=lambda:False,
         for path in parts:
             checksum=digest(path);target=work/path.name;path.replace(target);outputs.append(target);records.append({'name':target.name,'size':target.stat().st_size,'sha256':checksum})
         state={'metadata_privacy':metadata_privacy,'privacy':privacy,'release_images':image_receipts,'stl_cleaner':cleaner_policy,'cleaned_stls':cleaned,'pdfs':pdfs,'removed_metadata':removed,'name':name,'compression_level':compression_level,'policy_version':POLICY_VERSION,'volume_bytes':volume_bytes,'identity':identity,'outputs':records}
+        state['compression_resources']=compression_resources
         state.update(draco_policy=draco_policy,draco=conversion,storage_only=storage_only)
         staged=work/'repack.json.tmp';staged.write_text(json.dumps(state));staged.replace(receipt)
         return outputs

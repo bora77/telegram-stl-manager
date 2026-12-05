@@ -28,6 +28,7 @@
 /docs/*
 !/docs/CATALOG.md
 !/docs/IMAGE-WORKFLOW.md
+!/docs/PROCESSING-WORKER.md
 !/assets/favicon.svg
 !/tools/
 !/examples/

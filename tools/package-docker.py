@@ -6,8 +6,10 @@ from pathlib import Path
 import shutil
 import tempfile
 import zipfile
+import sys
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0,str(ROOT))
 
 def main():
     spec = importlib.util.spec_from_file_location('public', ROOT/'tools/package-release.py')
@@ -25,6 +27,10 @@ def main():
             target = support/'app'/rel
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(ROOT/rel, target)
+        from app.processing_updates import build as build_worker_update,allowed
+        worker_files=[p for p in public.public_files(ROOT) if allowed(str(p))]
+        public.verify(ROOT,worker_files,public.private_markers(ROOT))
+        build_worker_update(ROOT,support/'app/tools/worker-update.tar.gz',worker_files)
         for rel in build_files:
             target=support/'build'/rel.relative_to('.tools')
             target.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(ROOT/rel,target)

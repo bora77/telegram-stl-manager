@@ -156,7 +156,47 @@ update, troubleshooting or uninstall.
 
 ## 3. Verify normal operation without starting content jobs
 
-Organize folders is Beta. Verify the page loads using fixtures only; do not Apply
+**Configuration → Processing** must default to **This machine**. The optional processing
+worker is a separate manual installation, documented in `docs/PROCESSING-WORKER.md`.
+Do not install or pair one unless requested. Never include a pairing key, worker
+settings, account sessions or NAS credentials in a public package. Windows workers
+use the dedicated `TelegramSTLWorker` distro and normal administrator prerequisite
+approval; do not reuse the manager distro or an unrelated SSH/tunnel account.
+Input storage must be external/shared, scratch storage local, and versions matched.
+No unattended startup task or listening network port is needed. Windows setup
+configures visibly, then starts a tray worker with Start, Pause, Resume, logs and
+Stop and exit; ordinary console windows may be closed afterward. Linux's manual
+launcher remains foreground. Heavy archive/image extraction, mesh conversion,
+file cleaning, collage analysis/thumbnails/previews/rendering and compression use
+the selected worker. Account access, queue control, delivery and history stay on
+the manager. Test with fixtures, not real user archives. Verify the worker protocol
+and capabilities before enabling it; never silently change the user's device or
+fallback preference. Standard local installations remain unaffected.
+Verify automatic image concurrency respects CPU affinity/container quota and
+available memory, allowing available CPUs at background priority. Do not change 7-Zip's
+separate compression-thread setting or add P-core affinity configuration.
+The tray must show Ready with no jobs and update promptly after job completion.
+With remote processing selected, validate that content hashing and image-header
+checks execute on the worker. The manager authenticates proof metadata and owns
+file moves/database commits. Deferred image publication must verify the whole
+batch before publishing, and must preserve sources on failure. Only explicit
+local fallback may compute content checks locally. Apply folder must never widen
+to the entire artist or include another folder during Resume.
+Verify organizer extraction-ahead work is bounded and confined to the current
+approved plan. It must not move files or write download history ahead of the main
+organizer. Stop must cancel pending work, and Resume may reuse completed results
+only after input identities and output hashes validate. Never resume a real user's
+stopped organizer as an installation test.
+Installed workers receive matching code-only updates from their paired manager
+when idle, with signed offers, checksum validation, import checks and rollback.
+Preserve pairing/share/scratch/pause settings. Do not copy raw development trees
+as updates: package builders generate the reviewed bundle. Source checkouts must
+not auto-update. New runtime dependencies or bootloader changes require an
+explicit runtime ABI increment and a new installer, never remote sudo commands.
+The tray provides an opt-out; ordinary updates refresh its code and app icon too.
+
+The optional remote processing worker is Beta. Organize folders is no longer Beta.
+Verify the organizer page loads using fixtures only; do not Apply
 changes to existing user archives as an installation test.
 Organizer status, Stop/Resume and results are independent of download/MMF queues.
 Telegram availability checks may run while organizing; preserve release-level
@@ -587,9 +627,18 @@ The confirmation dialog remains closable and reports a timeout if the server
 does not respond; check the saved release status before retrying.
 
 In Configuration → Release packaging, Compression threads defaults to Auto,
-letting 7-Zip choose its thread count. Select a fixed limit to leave more CPU
+using available logical cores within a RAM budget. Select a fixed limit to leave more CPU
 capacity for other work. Saved changes apply to subsequent packaging jobs;
 running jobs keep their current settings. Compression level remains independent.
+
+Verify Auto level-7 compression uses the balanced profile for eligible larger
+payloads, with extension-separated 1 GiB solid groups and **`c64m`** LZMA2 chunks.
+`b64m` is not the LZMA2 chunk-size setting. CPU affinity, quotas and available RAM
+(including cgroup memory.high) must constrain encoder counts. The compression
+memory guard is resource-derived; extraction guards remain separate. Preserve
+manual thread/level choices and the configured volume size. Test split outputs
+and byte-identical decompressed contents; never equate a split size with a maximum
+total release size or promise a universal speed/size improvement.
 
 Numbered addenda sent through Eve select the original release's creator, year and
 month, then **Append to release**. Older monthly releases are supported for this

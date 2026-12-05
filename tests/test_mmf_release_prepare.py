@@ -56,7 +56,10 @@ class PrepareTests(unittest.TestCase):
                     repack(source,root/str(threads),'test',compression_threads=threads)
                 calls=[c.args[0] for c in run.call_args_list if c.args[0][0] in ('x','a','t')]
                 self.assertEqual(len(calls),3)
-                self.assertTrue(all(option in args for args in calls))
+                self.assertTrue(all(option in args for args in calls if args[0]!='a'))
+                chosen=int(next(a for args in calls if args[0]=='a' for a in args if a.startswith('-mmt=')).split('=')[1])
+                self.assertGreaterEqual(chosen,1)
+                if threads:self.assertLessEqual(chosen,threads)
 
     def test_confirmation_schedules_cleanup_without_reading_archive_bytes(self):
         from app.mmf_release_prepare import save,confirm_released

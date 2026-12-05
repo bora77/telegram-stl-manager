@@ -909,6 +909,46 @@ Logs/queue output can include creator names and file paths. Share only the relev
 error if asking for help; never attach authentication databases or NAS credentials.
 See [CATALOG.md](CATALOG.md) for the application workflow and implementation notes.
 
+## Optional processing worker
+
+The remote worker is **Beta**, intended for testers; Organize folders is no longer
+labelled Beta. Review remote processing results before relying on them regularly.
+Organizer Apply/Resume can prepare images from several upcoming releases on a
+paired worker. The lookahead is bounded by worker capacity and local space.
+Original archives and database records are changed only by the normal ordered
+organizer steps. Stop cancels queued preparation; completed verified results can
+be reused on Resume. No automatic organizer startup is installed.
+
+CPU processing runs on **This machine** by default. To use another PC, follow
+[Processing worker setup](docs/PROCESSING-WORKER.md): create a private pairing file,
+install the dedicated worker package, connect the same shared download base and
+select a local SSD scratch folder. The Windows worker installer enables WSL if
+needed and uses the separate `TelegramSTLWorker` environment. It requires the
+normal Windows administrator prompt for prerequisites, but no Telegram/MMF login.
+It does not install unattended startup jobs or alter existing manager/WSL/Ollama
+setups. Initial configuration stays visible; afterward the Windows worker runs
+in the tray. Ordinary console windows can be closed. Use the tray to pause new
+jobs, resume, inspect logs, or stop and exit.
+Image concurrency is detected automatically from available logical CPUs and
+memory, using background-priority compute processes; no manual core configuration is needed. Compression keeps its
+separate Auto/thread setting. The tray counts jobs, not worker processes.
+The updater-capable worker needs one initial installation. Thereafter it accepts
+matching, authenticated code updates from the paired manager only while idle,
+restarts itself, and refreshes the tray. Settings and NAS files are preserved.
+The tray's **Automatic updates from manager** switch can disable this. Runtime
+dependency or bootloader changes require the installer; code updates use no sudo.
+
+Select the worker and offline policy in **Configuration → Processing**, then save.
+Archive extraction, mesh conversion, file cleaning, collage analysis/thumbnails/
+previews/rendering and release compression use the selected device. Account access,
+queue control, file delivery and history stay on the manager. Keep pairing files
+outside shared release folders. Worker and manager versions and protocols must
+match. When an installer update is required, rerun it; it asks before stopping a running
+dedicated worker environment and preserves its settings. The dedicated worker
+uninstaller never deletes external storage and refuses removal when original
+input files are inside its private WSL disk. No deployment/install on a remote PC
+is performed merely by enabling this setting.
+
 ## Archive filenames
 
 Organizer jobs run independently of Telegram/MMF/Gumroad queues, with their own
@@ -1359,9 +1399,18 @@ The confirmation dialog remains closable and reports a timeout if the server
 does not respond; check the saved release status before retrying.
 
 In Configuration → Release packaging, Compression threads defaults to Auto,
-letting 7-Zip choose its thread count. Select a fixed limit to leave more CPU
+using available logical cores within a RAM budget. Select a fixed limit to leave more CPU
 capacity for other work. Saved changes apply to subsequent packaging jobs;
 running jobs keep their current settings. Compression level remains independent.
+
+Auto at level 7 uses the balanced parallel profile for payloads of at least
+256 MiB on four or more available logical CPUs: 64 MiB LZMA2 chunks and up to
+1 GiB solid groups separated by extension. Smaller/manual/other-level jobs keep
+the baseline layout. Available RAM, CPU quotas and competing worker lanes limit
+encoder concurrency; the compression address-space guard is calculated for the
+chosen resources. Untrusted extraction retains its existing guards. Compression
+is lossless, but output size may change. The configured volume size splits the
+output; it does not cap total release size.
 
 Numbered addenda sent through Eve select the original release's creator, year and
 month, then **Append to release**. Older monthly releases are supported for this

@@ -146,8 +146,9 @@ class DownloadHistory:
                     ids=sorted({mid for r in records if r['filename']==name and r['size']==size for mid in r['source_message_ids']})
                     suffix=' AND source_message_id IN ('+','.join('?' for _ in ids)+')';values=ids
                 db.execute('''UPDATE downloads SET image_count=?,images_destination=?,images_manifest=?,image_warnings=?,
-                    image_status=?,images_extracted_at=? WHERE topic_url=? AND filename=? AND bytes_total=?'''+suffix,
-                    (len(images),destination,manifest,warning_json,state,receipt['completed_at'],topic,name,size,*values))
+                    image_status=?,images_extracted_at=CASE WHEN images_manifest=? AND images_destination=? THEN COALESCE(images_extracted_at,?) ELSE ? END
+                    WHERE topic_url=? AND filename=? AND bytes_total=?'''+suffix,
+                    (len(images),destination,manifest,warning_json,state,manifest,destination,receipt['completed_at'],receipt['completed_at'],topic,name,size,*values))
         return {'images':images,'warnings':list(warnings),'state':state,'completed_at':receipt['completed_at']}
 
     def record_storage_images(self,topic,records,images,destination,*,warnings=(),check=lambda:None):

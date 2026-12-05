@@ -109,12 +109,12 @@ class GumroadManager(MMFManager):
             progress('fetching_images',number,len(urls))
             with urllib.request.build_opener(Redirects(files=True)).open(checked_url(url,files=True),timeout=30) as response:body=response.read(25_000_001)
             if len(body)>25_000_000:raise MMFError('Gumroad image exceeds 25 MB.')
-            with Image.open(io.BytesIO(body)) as image:
-                if image.width*image.height>40_000_000:raise MMFError('Gumroad image is too large.')
-                ext={'JPEG':'.jpg','PNG':'.png','WEBP':'.webp'}.get(image.format)
-                if not ext:raise MMFError('Unsupported Gumroad image format.')
-                image.verify()
+            from app.processing_verification import inspect_image_data,remember
+            checked=inspect_image_data(body,work)
+            if checked.get('reason'):raise MMFError('Invalid Gumroad image: '+checked['reason'])
+            ext={'JPEG':'.jpg','PNG':'.png','WEBP':'.webp'}[checked['format']]
             target=work/(hashlib.sha256(url.encode()).hexdigest()[:20]+ext);target.write_bytes(body);outputs.append(target)
+            if checked.get('sha256'):remember(target,checked['sha256'])
         return outputs
 
 

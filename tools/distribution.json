@@ -33,6 +33,7 @@
     "windows": {
       "files": [
         "tools/start-runtime.sh",
+        "tools/start-processing-worker.sh",
         "windows/session.sh",
         "windows/share-helper.py"
       ],

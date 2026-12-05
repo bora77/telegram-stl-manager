@@ -3,6 +3,8 @@
 **A multipurpose manager for your 3D-print subscriptions, release collection and personal cloud archive.**
 
 **[Download the latest Windows installer](https://github.com/bora77/telegram-stl-manager/releases/latest/download/Telegram-STL-Manager-Windows.zip)**
+
+Optional: [Processing Worker for Windows (Beta)](https://github.com/bora77/telegram-stl-manager/releases/latest/download/Telegram-STL-Processing-Worker-Windows.zip) lets another computer handle heavy processing. See the [worker setup guide](docs/PROCESSING-WORKER.md).
  · [Release notes and other downloads](https://github.com/bora77/telegram-stl-manager/releases/latest)
 
 New users: extract the entire ZIP, double-click **Install-Windows.cmd**, and accept the
@@ -593,11 +595,48 @@ collisions. Large releases use numbered volumes: `.7z.001`, `.7z.002`, and so on
 
 Set these under **Configuration → Release packaging**:
 
+**Configuration → Processing → Processing device** defaults to **This machine**.
+The optional remote worker is a **Beta** feature for testers.
+An optional paired worker handles CPU-heavy archive extraction, mesh conversion,
+file cleaning, collage Auto-fill, previews, rendering and compression across
+downloads, organizing and release preparation. It stages inputs on its local SSD
+and returns verified results. The manager keeps accounts, queues, final delivery,
+history and uploads. Choose whether an unavailable worker should be waited for or
+whether local processing is allowed before dispatch. No remote worker is required
+for ordinary use. See [Processing worker setup](docs/PROCESSING-WORKER.md) for the
+separate Windows/WSL installer and manual Linux launcher. The Windows worker runs
+in the tray; closing ordinary console windows does not stop it.
+Image batches can use available logical CPUs, subject to memory limits and
+background priority. This image budget does not change 7-Zip's compression
+thread setting. The tray counts real jobs and returns to Ready when they finish.
+During organizer Apply/Resume, a bounded window of upcoming release images can
+be extracted on the worker in parallel. File moves and history updates remain in
+order on the manager. Stop cancels outstanding preparation; verified completed
+extractions can be reused on Resume. Progress leads with releases, then files,
+and combines image stages into one Processing images bar.
+With a worker selected, content hashing, archive checks and image validation run
+there. The manager keeps path/identity checks, transfers, publication and database
+updates. Returned proofs are authenticated; image copies are verified as a batch
+before publication. The organizer preview also supports **Apply folder**, exact
+byte sizes and persistent results for folders already applied from that preview.
+An installed worker can automatically receive matching code updates from its
+paired manager when idle. Signed manifests, checksum checks and rollback protect
+the update; pairing and storage settings are retained. Disable this in the tray
+if preferred. New runtime dependencies still require the worker installer.
+
 | Setting | Default | Purpose |
 | --- | --- | --- |
 | Compression level | 7 | Balance compression time and archive size. |
 | Maximum part size | 4000 MiB | Split large releases into uploadable volumes. |
-| Compression threads | Auto | Let 7-Zip choose, or select a fixed CPU-thread limit. |
+| Compression threads | Auto | Use available logical cores within a RAM budget, or select a lower thread limit. |
+
+For Auto at level 7, larger payloads use 64 MiB LZMA2 chunks in extension-separated
+solid groups up to 1 GiB. This exposes parallel compression work while keeping
+preview images separate from model data. Compression is lossless; archive sizes
+can differ. Smaller jobs, fixed thread limits and other levels keep the baseline
+layout. CPU and memory availability determine concurrency, including container
+limits; compression's memory guard scales with the selected resources rather
+than using the extraction limit. Output volume size is independent of total size.
 | PDF and image timestamp privacy | On | Remove known embedded dates from staged PDF, JPEG, PNG and WebP files. |
 | STL cleaner | Off | Optionally process models before packaging. |
 

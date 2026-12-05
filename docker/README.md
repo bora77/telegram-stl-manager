@@ -106,6 +106,33 @@ images per collage. Existing collages and manual drafts are preserved;
 missing images or collage failures are reported without undoing archive work.
 No additional dependency or AI service is required.
 
+An optional paired processing worker (Beta, for testers) handles archive/image extraction, mesh
+conversion, file cleaning, collage analysis/rendering and compression while the Docker
+manager retains its queues, accounts, history and uploads. **This machine** remains
+the default. Both machines need access to the same download base, mapped to their
+own local mount paths. Job traffic is signed data in the shared folder, not a
+new exposed web endpoint. See the bundled `docs/PROCESSING-WORKER.md`; do not put
+the private pairing file in a release folder or bake it into an image. Select the
+device under **Configuration → Processing**. The Windows worker uses its own WSL
+environment and runs in the tray after visible setup. Keep manager and worker
+versions/protocols matched. No extra container port is required.
+Image batches can use available logical CPUs at background priority,
+bounded by memory and container quotas. Compression threading remains separate.
+The organizer can prepare upcoming release images concurrently on the paired
+worker. Its queue is bounded, Stop cancels preparation, and only the manager
+performs the normal ordered file moves and history writes.
+Content verification is delegated to the paired worker. The controller checks
+receipts and filesystem identity; no extra network port is needed. The organizer
+can apply one previewed release folder at a time.
+Auto level-7 compression uses the balanced 64 MiB chunk profile for eligible large
+jobs, respecting CPU quotas and available RAM (including memory.high). Solid
+groups are separated by file extension; compression remains lossless and output
+volume size is a split size, not a maximum total archive size.
+The Docker package includes matching worker code for idle automatic updates over
+the paired shared folder. No additional port is opened. The worker verifies signed
+offers and file hashes, preserves settings and keeps rollback code. Its tray can
+disable automatic updates; runtime dependency changes still need its installer.
+
 Routine MMF checks cover the current release month plus five previous months,
 and ongoing/undated collections. Use **Check older releases** for earlier dated
 releases, then start their downloads manually. Cached history is retained. The

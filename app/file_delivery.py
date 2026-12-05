@@ -14,6 +14,16 @@ from contextlib import contextmanager
 
 class DeliveryError(RuntimeError):pass
 
+def finalize_temporary_timestamp(path):
+    """Set an explicit server timestamp after closing an owned temporary copy.
+
+    SMB may initially return a client write timestamp, then replace it with the
+    server close timestamp. An explicit SET_INFO avoids snapshotting that
+    provisional value. This applies only to newly-created temporary copies.
+    """
+    stamp=int(time.time())*1_000_000_000
+    os.utime(path,ns=(stamp,stamp),follow_symlinks=False)
+
 MOUNT_GUARDS=Path(__file__).resolve().parent.parent/'data/mount-guards.json'
 
 def verify_configured_mount(base,mount):
@@ -67,6 +77,12 @@ def release_lock(root, base, folder, month, stopped=lambda:False, waiting=lambda
         finally:fcntl.flock(lock,fcntl.LOCK_UN)
 
 def digest(path):
+    from app.processing_verification import current
+    verifier=current()
+    if verifier:return verifier.digest(path)
+    return local_digest(path)
+
+def local_digest(path):
     h=hashlib.sha256()
     with Path(path).open('rb') as stream:
         while block:=stream.read(4*1024*1024):h.update(block)
@@ -88,7 +104,7 @@ def mount_identity(base):
     return (data['target'],data['source'],data['fstype'],device)
 
 
-def deliver(source,base,folder,month,filename,progress=lambda done,total:None,phase=lambda state:None,*,subdirectories=(),release_directory=None):
+def deliver(source,base,folder,month,filename,progress=lambda done,total:None,phase=lambda state:None,*,subdirectories=(),release_directory=None,prefer_link=False):
     import re
     if any(not isinstance(v,str) or not v or v in ('.','..') or re.search(r'[\\/<>:"|?*\x00-\x1f]',v) or v.strip()!=v for v in (folder,filename,*subdirectories)):raise DeliveryError('Unsafe destination filename.')
     if release_directory is None and not re.fullmatch(r'20\d{2}-(0[1-9]|1[0-2])',month or ''):raise DeliveryError('Release month needs review.')
@@ -126,14 +142,34 @@ def deliver(source,base,folder,month,filename,progress=lambda done,total:None,ph
         raise
     finally:
         os.close(basefd)
-    temporary=destination.with_name('.'+filename+'.'+uuid.uuid4().hex+'.partial')
+    temporary=destination.with_name('.'+filename+'.'+uuid.uuid4().hex+'.partial');deferred=False
+    from app.processing_verification import current
+    verifier=current();batch=verifier.batch if verifier else None
     try:
         if mount_identity(base)!=identity:raise DeliveryError('Destination mount changed.')
         phase('preparing')
         checksum=digest(source)
         if destination.exists():
+            if batch and destination.stat().st_size==size:
+                batch.add(destination,destination,base,identity,checksum);return destination,size,checksum
             if destination.stat().st_size==size and digest(destination)==checksum:return destination,size,checksum
             raise DeliveryError('A different file already exists at the destination; nothing was overwritten.')
+        if prefer_link and source.is_relative_to(base) and not any(p.is_symlink() for p in (source,*source.parents)):
+            sourcefd=os.open(source.parent,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW);linked=False
+            try:
+                before=os.stat(source.name,dir_fd=sourcefd,follow_symlinks=False)
+                try:os.link(source.name,destination.name,src_dir_fd=sourcefd,dst_dir_fd=dirfd,follow_symlinks=False);linked=True
+                except OSError as error:
+                    if error.errno not in (errno.EXDEV,errno.EPERM,errno.EACCES,errno.EOPNOTSUPP,errno.ENOSYS):raise
+                if linked:
+                    after=os.stat(destination.name,dir_fd=dirfd,follow_symlinks=False)
+                    if (before.st_dev,before.st_ino,before.st_size,before.st_mtime_ns)!=(after.st_dev,after.st_ino,after.st_size,after.st_mtime_ns) or source.is_symlink() or mount_identity(base)!=identity or digest(destination)!=checksum:raise DeliveryError('Worker output changed during publication.')
+                    os.fsync(dirfd);progress(size,size);phase('verifying')
+                    return destination,size,checksum
+            except Exception:
+                if linked:os.unlink(destination.name,dir_fd=dirfd)
+                raise
+            finally:os.close(sourcefd)
         phase('transferring')
         fd=os.open(temporary.name,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600,dir_fd=dirfd)
         with os.fdopen(fd,'wb') as out,source.open('rb') as incoming:
@@ -141,13 +177,18 @@ def deliver(source,base,folder,month,filename,progress=lambda done,total:None,ph
             while block:=incoming.read(4*1024*1024):
                 out.write(block);done+=len(block);progress(done,size)
             out.flush();os.fsync(out.fileno())
+        finalize_temporary_timestamp(temporary)
         phase('verifying')
+        if batch:
+            batch.add(temporary,destination,base,identity,checksum);deferred=True
+            return destination,size,checksum
         if digest(temporary)!=checksum:raise DeliveryError('Destination checksum mismatch; local file retained.')
         if mount_identity(base)!=identity:raise DeliveryError('Destination mount changed; local file retained.')
         rename_no_replace(dirfd,temporary.name,dirfd,destination.name)
         os.fsync(dirfd)
         return destination,size,checksum
     finally:
-        try:os.unlink(temporary.name,dir_fd=dirfd)
+        try:
+            if not deferred:os.unlink(temporary.name,dir_fd=dirfd)
         except OSError:pass # A disconnected NAS may prevent partial cleanup; retain the original error.
         finally:os.close(dirfd)

@@ -77,7 +77,7 @@ def geometry(sizes, layout='rows', shape='square', title=True):
     return cells
 
 
-def render(sources, settings, destination, *, preview=False):
+def render(sources, settings, destination, *, preview=False,stopped=lambda:False):
     """Sources contain dimensions and an opener returning a verified byte stream."""
     shape, layout, theme = settings['shape'], settings['layout'], settings['theme']
     width, height = FORMATS[shape]
@@ -85,15 +85,16 @@ def render(sources, settings, destination, *, preview=False):
     canvas = Image.new('RGB', (round(width*scale), round(height*scale)), COLORS[theme][0])
     cells = geometry([(s['width'], s['height']) for s in sources], layout, shape, bool(settings['title']))
     warnings = []
-    for i, rect in cells:
+    def make_tile(item):
+        i,rect=item
+        if stopped():raise InterruptedError('Collage rendering stopped.')
         source = sources[i]
         cell = tuple(round(v*scale) for v in rect)
         size = (max(1, cell[2]-cell[0]), max(1, cell[3]-cell[1]))
         caption=settings.get('labels',{}).get(source.get('id'),'')
         label_height=min(size[1]//4,max(16,round(min(width,height)/45*scale))) if caption else 0
         picture_size=(size[0],max(1,size[1]-label_height))
-        if min((rect[2]-rect[0])/source['width'], (rect[3]-rect[1])/source['height']) > 1.1:
-            warnings.append(source['name']+' has limited resolution for its frame.')
+        warning=source['name']+' has limited resolution for its frame.' if min((rect[2]-rect[0])/source['width'], (rect[3]-rect[1])/source['height']) > 1.1 else None
         with source['open']() as stream, Image.open(stream) as original:
             image = ImageOps.exif_transpose(original)
             try:
@@ -109,8 +110,17 @@ def render(sources, settings, destination, *, preview=False):
                         if draw.textbbox((0,0),caption,font=font)[2]<=size[0]-8 or font_size<=8:break
                         font_size-=1
                     draw.text((size[0]/2,picture_size[1]+label_height/2),caption,anchor='mm',fill=COLORS[theme][2],font=font)
-                canvas.paste(tile, cell[:2]);tile.close()
+                return tile,cell,warning
             finally:image.close()
+    from app.image_parallel import ordered_map
+    tiles=ordered_map(make_tile,cells,stopped,cleanup=lambda value:value[0].close())
+    try:
+        for tile,cell,warning in tiles:
+            if stopped():raise InterruptedError('Collage rendering stopped.')
+            canvas.paste(tile,cell[:2])
+            if warning:warnings.append(warning)
+    finally:
+        for tile,_,_ in tiles:tile.close()
     if settings['title']:
         draw = ImageDraw.Draw(canvas)
         margin = round(min(width, height)/30*scale)

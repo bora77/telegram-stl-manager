@@ -183,9 +183,10 @@ def near_duplicate(a,b):
     differences=[abs(x-y) for x,y in zip(a['_pixels'],b['_pixels'])]
     return max(differences)<=8 and sum(differences)/len(differences)<.75
 
-def choose(candidates,seed=0):
+def choose(candidates,seed=0,stopped=lambda:False):
     rng=random.Random(seed);ordered=sorted(candidates,key=lambda i:i['id'])
     for item in ordered:
+        if stopped():raise InterruptedError('Collage analysis stopped.')
         name=set(words(item.get('ranking_name',item['name'].split('--')[-1])))
         group_shot=bool(name&{'combo','group','overview','all','collection','cover'})
         visual=item.get('composition',{})
@@ -202,6 +203,7 @@ def choose(candidates,seed=0):
     ordered.sort(key=lambda i:(-i['feature_rank'],-i['score'],i['_tie'] if seed else i['id']))
     unique=[];duplicates=[];hashes=set()
     for item in ordered:
+        if stopped():raise InterruptedError('Collage analysis stopped.')
         if item['sha256'] in hashes or any(near_duplicate(item,other) for other in unique):duplicates.append(item['id']);continue
         hashes.add(item['sha256']);unique.append(item)
     groups=collections.defaultdict(list)
@@ -285,8 +287,12 @@ def execute(collages,job,stopped=lambda:False,progress=lambda job:None):
         if any(r['release_id']!=release['id'] for r in records):raise ValueError('Release selection changed.')
         origin,models=origins(collages,release,records);candidates=[];errors=[]
         with collages.db() as db:db.execute('CREATE TABLE IF NOT EXISTS auto_features (id TEXT PRIMARY KEY, data TEXT NOT NULL)')
+        from app.processing_tasks import analyze
+        if analyze(collages,release,records,job,origin,models,stopped,save):return
+        pending=[];pending_indices=[]
         for number,record in enumerate(records,1):
             job.update(message='Analyzing '+record['name'],done=number-1);save()
+            pending_item=None
             try:
                 # Always verify current identity, even when feature data is cached.
                 with collages.pinned(release) as pinned:
@@ -294,17 +300,29 @@ def execute(collages,job,stopped=lambda:False,progress=lambda job:None):
                 with collages.db() as db:cached=db.execute('SELECT data FROM auto_features WHERE id=?',(record['id'],)).fetchone()
                 feature=json.loads(cached[0]) if cached else None
                 if not feature or feature.get('version')!=FEATURE_VERSION:
-                    data,checksum=collages.source(record);feature={**features(data),'sha256':checksum}
-                    with collages.db() as db:db.execute('INSERT OR REPLACE INTO auto_features VALUES (?,?)',(record['id'],json.dumps(feature)))
+                    _,checksum=collages.source(record)
+                    path=Path(release['base'])/release['folder']/release['month']/'release_images'/record['relative']
+                    pending_item=(str(path),checksum);feature={}
                 group,confidence,reason,uncertain=grouping(record,origin[record['relative']],models,release)
                 ranking_name=next((s['original_name'] for s in origin[record['relative']] if s.get('original_name')),record['name'].split('--')[-1])
                 candidates.append({**record,**feature,'ranking_name':ranking_name,'group':group,'confidence':confidence,'reason':reason,'uncertain':uncertain})
+                if pending_item is not None:pending.append(pending_item);pending_indices.append(len(candidates)-1)
             except (OSError,ValueError) as error:errors.append(record['name']+': '+str(error))
             job['done']=number;save()
+        from app.image_parallel import ordered_map,measure_image
+        def measured(done,total):
+            job.update(message='Analyzing images…',done=done,total=total);save()
+        reports=ordered_map(measure_image,pending,stopped,measured,processes=True)
+        failed=set()
+        for index,report in zip(pending_indices,reports):
+            if report.get('error'):errors.append(candidates[index]['name']+': '+report['error']);failed.add(index);continue
+            feature=report['feature'];candidates[index].update(feature)
+            with collages.db() as db:db.execute('INSERT OR REPLACE INTO auto_features VALUES (?,?)',(candidates[index]['id'],json.dumps(feature)))
+        candidates=[c for index,c in enumerate(candidates) if index not in failed]
         if not candidates:raise ValueError('No readable images remain. Reopen the release and try again.')
         job.update(message='Grouping and selecting images…');save()
-        result=choose(candidates,job['seed'])
-        job.update(state='complete',message='Suggestion ready. Review the grid before saving.',result=result,warnings=errors);save()
+        result=choose(candidates,job['seed'],stopped)
+        job.update(state='complete',message='Suggestion ready. Review the grid before saving.',done=len(records),total=len(records),result=result,warnings=errors);save()
     except Exception as error:job.update(state='failed',message=str(error));save(False)
 
 if __name__=='__main__':

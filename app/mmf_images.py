@@ -80,14 +80,12 @@ def fetch_images(client,items,work,stopped=lambda:False,progress=lambda *args:No
             with urllib.request.build_opener(ImageRedirects()).open(request,timeout=30) as response:
                 data=response.read(25_000_001)
             if len(data)>25_000_000:raise MMFError('MMF image exceeds 25 MB limit.')
-            try:
-                with Image.open(io.BytesIO(data)) as im:
-                    if im.width*im.height>40_000_000:raise ValueError('Image too large')
-                    extension={'JPEG':'.jpg','PNG':'.png','WEBP':'.webp'}.get(im.format)
-                    if not extension:raise ValueError('Unsupported image format')
-                    im.verify()
-            except Exception as error:raise MMFError('MMF returned an invalid product image.') from error
+            from app.processing_verification import inspect_image_data,remember
+            checked=inspect_image_data(data,work)
+            if checked.get('reason'):raise MMFError('MMF returned an invalid product image: '+checked['reason'])
+            extension={'JPEG':'.jpg','PNG':'.png','WEBP':'.webp'}[checked['format']]
             target=work/(str(oid)+'-'+hashlib.sha256(url.encode()).hexdigest()[:16]+extension)
             tmp=target.with_suffix('.tmp');tmp.write_bytes(data);tmp.replace(target);outputs.append(target)
+            if checked.get('sha256'):remember(target,checked['sha256'])
             if provenance is not None:provenance[str(target)]={'object_id':oid,'original_name':urllib.parse.unquote(urllib.parse.urlsplit(url).path.rsplit('/',1)[-1])}
     return outputs

@@ -37,6 +37,7 @@ class CapacityTests(unittest.TestCase):
         from app.download_worker import Worker
         from app.release_images import ExtractionError
         worker=Worker.__new__(Worker);worker.numbered_rars=set();worker.history=Mock()
+        worker.store=SimpleNamespace(config=lambda:{'processing_device':'local'})
         worker.history.was_downloaded.return_value=False;worker.pause=Mock()
         sub={'topic_url':'fixture'}
         record={'sub':sub,'month':'2026-01','source_message_id':1,'filename':'Example.7z.001'}

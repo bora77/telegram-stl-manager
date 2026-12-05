@@ -23,6 +23,7 @@ from app.release_images import IMAGES, volume_key
 from app.release_rules import release_month
 from app.subscription_store import SubscriptionStore
 from app.transfer_metrics import TransferMeter
+from app.processing_verification import remote_checks,current
 
 SUPPORTED = {'.jpg', '.jpeg', '.jpe', '.png', '.webp'}
 ACTIVE = ('queued', 'rendering', 'saving')
@@ -171,6 +172,7 @@ class CollageStore:
                 finally:connection.close()
         return result
 
+    @remote_checks
     def index(self, folder, month, batch=None, batch_images=None):
         if not valid_release_folder(month):raise CollageError('Choose a release folder.')
         base = str(Path(self.store.config()['download_directory']).resolve(strict=True))
@@ -203,6 +205,15 @@ class CollageStore:
             finally:os.close(fd)
             archives = self._archive_names(release)
             records = []
+            inspected={}
+            if current():
+                pending=[]
+                with self.db() as db:
+                    for relative,info in found:
+                        if Path(relative).suffix.lower() in SUPPORTED and info['size']<=BYTE_LIMIT and not db.execute('SELECT 1 FROM images WHERE id=?',(key([release['id'],relative,info]),)).fetchone():pending.append(relative)
+                if pending:
+                    reports=current().files([Path(base)/folder/month/'release_images'/name for name in pending],image_headers=True)
+                    inspected={name:r['image'] for name,r in zip(pending,reports)}
             for relative, info in found:
                 image_id = key([release['id'], relative, info])
                 with self.db() as db:cached = db.execute('SELECT * FROM images WHERE id=?', (image_id,)).fetchone()
@@ -213,6 +224,9 @@ class CollageStore:
                           'identity': json.dumps(info), 'width': None, 'height': None, 'format': None, 'reason': '', 'archive': archives.get(relative, 'Other images')}
                 if Path(relative).suffix.lower() not in SUPPORTED:record['reason'] = 'This format is not supported for collages yet.'
                 elif info['size'] > BYTE_LIMIT:record['reason'] = 'Image exceeds the 64 MiB limit.'
+                elif relative in inspected:
+                    if pinned.info(month+'/release_images/'+relative)!=info:record['reason']='Image changed; refresh the release.'
+                    else:record.update(inspected[relative])
                 else:
                     try:
                         with self._open(pinned, month+'/release_images/'+relative, info) as source, Image.open(source) as image:
@@ -266,6 +280,7 @@ class CollageStore:
         if checksum is not None and actual != checksum:raise CollageError('Selected image content changed. Generate a new preview.')
         return data, actual
 
+    @remote_checks
     def thumbnail(self, image_id, large=False):
         record = self.image_record(image_id)
         release = self.release(record['release_id'])
@@ -273,6 +288,8 @@ class CollageStore:
             if pinned.info(release['month']+'/release_images/'+record['relative']) != json.loads(record['identity']):raise CollageError('Image changed. Refresh the release.')
         output = self.cache/(record['id']+('-large.jpg' if large else '-thumb.jpg'))
         if not output.exists():
+            from app.processing_tasks import thumbnail
+            if thumbnail(self,record,output,large):return output.read_bytes()
             with IMAGE_SLOTS:
                 data, _ = self.source(record)
                 with Image.open(io.BytesIO(data)) as original:
@@ -351,12 +368,16 @@ class CollageStore:
             sources.append(dict(record, open=opener))
         return sources
 
+    @remote_checks
     def preview(self, payload):
         release, records, settings = self.validate_selection(payload, minimum=1)
         if not PREVIEW_SLOT.acquire(timeout=20):raise CollageError('Another preview is being prepared. Try again shortly.')
         preview_id = uuid.uuid4().hex;output = self.cache/(preview_id+'-preview.jpg')
         try:
-            with IMAGE_SLOTS:report = render(self._sources(records), settings, output, preview=True)
+            from app.processing_tasks import render as remote_render
+            with IMAGE_SLOTS:
+                report=remote_render(self,records,settings,output,preview=True)
+                if report is None:report = render(self._sources(records), settings, output, preview=True)
             recipe = {'release_id': release['id'], 'settings': settings, 'images': [{'id':r['id'],'sha256':r['sha256']} for r in records]}
             with self.db() as db:db.execute('INSERT INTO previews VALUES(?,?,?,?)', (preview_id, release['id'], json.dumps(recipe), time.time()))
             return dict(report, id=preview_id, url='/api/collages/preview/'+preview_id, output_size=FORMATS[settings['shape']],filename=output_filename(release,settings))
@@ -489,6 +510,7 @@ class CollageStore:
                 finally:os.close(fd)
         journal.unlink()
 
+    @remote_checks
     def run_export(self, export_id):
         output = self.cache/(token(export_id)+'-output.jpg')
         try:
@@ -501,7 +523,11 @@ class CollageStore:
             if not output.exists() or not job['sha256'] or digest(output)!=job['sha256']:
                 temporary = output.with_suffix('.tmp')
                 try:
-                    with IMAGE_SLOTS:render(self._sources(records, recipe['images']), recipe['settings'], temporary)
+                    from app.processing_tasks import render as remote_render
+                    def remote_progress(phase,message,done,total):self.update_export(export_id,state='rendering',phase=phase,message=message,done=done or 0,total=total)
+                    with IMAGE_SLOTS:
+                        report=remote_render(self,records,recipe['settings'],temporary,snapshot=recipe['images'],progress=remote_progress)
+                        if report is None:render(self._sources(records, recipe['images']), recipe['settings'], temporary)
                     os.replace(temporary, output)
                 finally:temporary.unlink(missing_ok=True)
                 self.update_export(export_id, sha256=digest(output), bytes=output.stat().st_size)

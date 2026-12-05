@@ -1,5 +1,16 @@
 # Version history
 
+## 0.2.22
+
+- Add an optional processing worker (Beta) for another computer, with Windows installation, a tray icon, job status and automatic idle code updates. Processing on this machine remains the default.
+- Delegate archive processing, image analysis, collage rendering and content verification to the selected worker. Keep file publication, queues and download history in the main app.
+- Improve automatic compression and image parallelism using available CPU and memory, with background priority and bounded recovery from decoder memory limits.
+- Process independent organizer archives concurrently and show release-first progress with the current release and processing computer.
+- Group organizer results by folder with an Apply folder action, a larger artist heading, simpler summaries and consistent exact file sizes. Organize folders is no longer marked Beta.
+- Fix false verification failures caused by cached NAS timestamps, and safely retry temporary storage errors without overwriting existing files.
+
+Update the manager using its optional Windows updater or the Docker update launcher. To use another Windows computer for processing, install the separate worker package and follow the pairing instructions in Configuration. Existing settings and history are retained. Finish active processing before updating; worker runtime changes may require rerunning its installer.
+
 ## 0.2.21
 
 - Add configurable storage filename templates for archives and organizer-managed collages. Omit the model section when absent, preserve multipart suffixes, and preview existing-file renames before applying them.

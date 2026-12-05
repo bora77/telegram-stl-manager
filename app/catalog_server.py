@@ -37,7 +37,7 @@ def update_busy():
     if AVAILABILITY.running or (SETUP.child and SETUP.child.poll() is None):return True
     queue=STORE.queue()
     if queue.get('active') or queue.get('organizer_active') or MMF.busy() or GUMROAD.busy():return True
-    for name in ('worker.lock','organizer-worker.lock','mmf/worker.lock','mmf/upload.lock','mmf/cleanup.lock','gumroad/worker.lock','gumroad/upload.lock','gumroad/cleanup.lock','release-upload-worker.lock','collages/worker.lock','collages/auto-worker.lock'):
+    for name in ('worker.lock','organizer-worker.lock','mmf/worker.lock','mmf/upload.lock','mmf/cleanup.lock','gumroad/worker.lock','gumroad/upload.lock','gumroad/cleanup.lock','release-upload-worker.lock','collages/worker.lock','collages/auto-worker.lock','processing/active.lock'):
         path=ROOT/'data'/name
         if path.exists():
             with path.open('a') as lock:
@@ -115,10 +115,15 @@ class Handler(SimpleHTTPRequestHandler):
         path=urlsplit(self.path).path
         if path=='/api/updates':
             self.reply_json(UPDATER.status());return
-        if SETUP.setup_required and path.startswith('/api/') and path not in ('/api/setup','/api/config','/api/mmf/status','/api/gumroad/status'):
+        if SETUP.setup_required and path.startswith('/api/') and path not in ('/api/setup','/api/config','/api/processing','/api/mmf/status','/api/gumroad/status'):
             self.reply_json({'error':'Complete initial setup in Configuration first.','setup_required':True},403);return
         if path=='/api/setup':
             self.reply_json(SETUP.state());return
+        if path=='/api/processing':
+            from app.processing import Processing
+            try:self.reply_json(Processing(self.root).view(self.store.config()['download_directory']))
+            except (OSError,ValueError) as error:self.reply_json({'error':str(error)},400)
+            return
         if path in ('/api/artist-profiles','/api/artist-profiles/image'):
             try:
                 name=parse_qs(urlsplit(self.path).query).get('name',[''])[0]
@@ -201,9 +206,9 @@ class Handler(SimpleHTTPRequestHandler):
             return
         if SETUP.consent_required() and self.path != '/api/setup/acknowledge':
             self.reply_json({'error':'Read and acknowledge the usage notice before continuing.'},403);return
-        if SETUP.setup_required and not self.path.startswith('/api/updates/') and self.path not in ('/api/setup/acknowledge','/api/setup/complete','/api/setup/login','/api/setup/answer','/api/setup/source','/api/setup/share','/api/config','/api/mmf/login','/api/gumroad/login','/api/release-pad/destinations','/api/servers/refresh','/api/servers/retest'):
+        if SETUP.setup_required and not self.path.startswith('/api/updates/') and self.path not in ('/api/processing/remove','/api/processing/pair','/api/setup/acknowledge','/api/setup/complete','/api/setup/login','/api/setup/answer','/api/setup/source','/api/setup/share','/api/config','/api/mmf/login','/api/gumroad/login','/api/release-pad/destinations','/api/servers/refresh','/api/servers/retest'):
             self.reply_json({'error':'Complete initial setup in Configuration first.','setup_required':True},403);return
-        if self.path not in ('/api/mmf/file-status','/api/gumroad/file-status','/api/auto-download','/api/auto-download/tick','/api/gumroad/save','/api/gumroad/creators','/api/gumroad/check','/api/gumroad/download','/api/gumroad/redownload','/api/gumroad/resume','/api/gumroad/stop','/api/gumroad/prepare','/api/gumroad/images','/api/gumroad/package','/api/gumroad/upload','/api/gumroad/released','/api/gumroad/finish','/api/gumroad/release','/api/updates/check','/api/updates/install','/api/updates/settings','/api/release-pad/destinations','/api/artist-profiles','/api/setup/acknowledge','/api/setup/complete','/api/setup/login','/api/setup/answer','/api/setup/source','/api/setup/share','/api/mmf/login','/api/gumroad/login','/api/mmf/save','/api/mmf/creators','/api/mmf/check','/api/mmf/download','/api/mmf/redownload','/api/mmf/resume','/api/mmf/stop','/api/mmf/prepare','/api/mmf/images','/api/mmf/package','/api/mmf/upload','/api/mmf/released','/api/mmf/finish','/api/mmf/release','/api/availability/check','/api/subscriptions','/api/config','/api/run','/api/run/resume','/api/run/ignore','/api/stop','/api/organizer/preview','/api/organizer/stop','/api/organizer/apply','/api/organizer/resume','/api/organizer/repair','/api/servers/refresh','/api/servers/retest','/api/collages/set','/api/collages/auto-fill','/api/collages/open','/api/collages/selection','/api/collages/layout','/api/collages/preview','/api/collages/export'):
+        if self.path not in ('/api/processing/remove','/api/processing/pair','/api/mmf/file-status','/api/gumroad/file-status','/api/auto-download','/api/auto-download/tick','/api/gumroad/save','/api/gumroad/creators','/api/gumroad/check','/api/gumroad/download','/api/gumroad/redownload','/api/gumroad/resume','/api/gumroad/stop','/api/gumroad/prepare','/api/gumroad/images','/api/gumroad/package','/api/gumroad/upload','/api/gumroad/released','/api/gumroad/finish','/api/gumroad/release','/api/updates/check','/api/updates/install','/api/updates/settings','/api/release-pad/destinations','/api/artist-profiles','/api/setup/acknowledge','/api/setup/complete','/api/setup/login','/api/setup/answer','/api/setup/source','/api/setup/share','/api/mmf/login','/api/gumroad/login','/api/mmf/save','/api/mmf/creators','/api/mmf/check','/api/mmf/download','/api/mmf/redownload','/api/mmf/resume','/api/mmf/stop','/api/mmf/prepare','/api/mmf/images','/api/mmf/package','/api/mmf/upload','/api/mmf/released','/api/mmf/finish','/api/mmf/release','/api/availability/check','/api/subscriptions','/api/config','/api/run','/api/run/resume','/api/run/ignore','/api/stop','/api/organizer/preview','/api/organizer/stop','/api/organizer/apply','/api/organizer/resume','/api/organizer/repair','/api/servers/refresh','/api/servers/retest','/api/collages/set','/api/collages/auto-fill','/api/collages/open','/api/collages/selection','/api/collages/layout','/api/collages/preview','/api/collages/export'):
             self.reply_json({'error':'Unknown action.'},404);return
         if self.headers.get('Content-Type','').split(';')[0] != 'application/json':
             self.reply_json({'error':'Expected JSON.'},415);return
@@ -212,6 +217,14 @@ class Handler(SimpleHTTPRequestHandler):
             if not 0 < length <= (7_000_000 if self.path=='/api/artist-profiles' else 1_000_000):raise ValueError('Invalid request size.')
             payload=json.loads(self.rfile.read(length))
             if not isinstance(payload,dict):raise ValueError('Expected an object.')
+            if self.path=='/api/processing/pair':
+                from app.processing import Processing
+                self.reply_json(Processing(self.root).add(payload.get('name')));return
+            if self.path=='/api/processing/remove':
+                from app.processing import Processing
+                if self.store.config().get('processing_device')==payload.get('worker_id'):raise ValueError('Select This machine and save configuration before forgetting this worker.')
+                if any(m.busy() and m.get('job',{}).get('action')=='package' for m in (MMF,GUMROAD)):raise FileExistsError('Wait for packaging to finish before forgetting a worker.')
+                self.reply_json(Processing(self.root).remove(payload.get('worker_id')));return
             if self.path in ('/api/mmf/file-status','/api/gumroad/file-status'):
                 manager=GUMROAD if self.path.startswith('/api/gumroad') else MMF
                 self.reply_json(manager.refresh_visible_files(payload.get('release_keys')));return

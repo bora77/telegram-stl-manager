@@ -10,8 +10,10 @@ import subprocess
 import tarfile
 import tempfile
 import urllib.request
+import sys
 
 ROOT=Path(__file__).resolve().parent.parent
+sys.path.insert(0,str(ROOT))
 URL='https://github.com/astral-sh/python-build-standalone/releases/download/20260901/cpython-3.12.14%2B20260901-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz'
 SHA256='72748da13197c1fb161e3afeef20a6a385ff24f2165e6e2758e47008e7faba4c'
 
@@ -36,6 +38,10 @@ def main():
         app=Path(tmp)/'telegram-stl';app.mkdir()
         for rel in files:
             target=app/rel;target.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(ROOT/rel,target)
+        from app.processing_updates import build as build_worker_update,allowed
+        worker_files=[p for p in public.public_files(ROOT) if allowed(str(p))]
+        public.verify(ROOT,worker_files,public.private_markers(ROOT))
+        build_worker_update(ROOT,app/'tools/worker-update.tar.gz',worker_files)
         with tarfile.open(runtime) as archive:archive.extractall(app/'runtime',filter='data')
         python=app/'runtime/python/bin/python3'
         subprocess.run([python,'-I','-m','pip','install','--disable-pip-version-check','--only-binary=:all:','Pillow==11.3.0','pypdf==6.14.2'],check=True)

@@ -80,6 +80,12 @@ def apply(worker,group,pinned,work,images):
     from app.storage_naming import filename
     if not state.get('committed') and not conversion_needed and all(filename(r['filename'],worker.job['creator_folder'],group['month'],config,release=directory)==r['filename'] for r in group['records']):return
     def checksum(relative,size,label):
+        from app.processing_verification import current
+        verifier=current()
+        if verifier:
+            worker.check()
+            result=verifier.files([pinned.path/relative],progress=lambda phase,message,done,total:worker.progress('storage_verifying_inputs',message,done,total,'bytes',processing_host=verifier.host))
+            return result[0]['sha256']
         value=hashlib.sha256();done=0;started=time.monotonic()
         fd,name=pinned.parent(relative)
         try:source=os.open(name,os.O_RDONLY|os.O_NOFOLLOW,dir_fd=fd)
@@ -122,7 +128,9 @@ def apply(worker,group,pinned,work,images):
         inputs.append({'relative':relative,'size':record['size'],'sha256':source_hash})
         record['storage_source_sha256']=source_hash
     identity=hashlib.sha256(json.dumps([worker.job['topic_url'],inputs,mode,naming],sort_keys=True).encode()).hexdigest()
-    if conversion_needed:outputs,report=prepare(pinned.path/inputs[0]['relative'],work/'storage',identity,mode,config,progress,worker.stopped)
+    if conversion_needed:
+        from app.processing_tasks import context
+        outputs,report=prepare(pinned.path/inputs[0]['relative'],work/'storage',identity,mode,config,progress,worker.stopped,processing=context(worker.store,inputs=[pinned.path/i['relative'] for i in inputs],config=config,base=worker.job['base']))
     else:outputs=[];report={'converted':[],'skipped':[]}
     if not report['converted']:outputs=[pinned.path/i['relative'] for i in inputs]
     from app.storage_naming import names as storage_names

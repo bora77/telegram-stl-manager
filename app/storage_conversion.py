@@ -6,6 +6,7 @@ from pathlib import Path
 import shutil
 import time
 from app.file_delivery import deliver,digest,mount_identity,release_lock
+from app.processing_verification import remote_checks
 
 def save_storage(manager,plan):
     # Publication may be confirmed while conversion runs. Merge only storage
@@ -19,7 +20,12 @@ def save_storage(manager,plan):
         db.execute('UPDATE telegram_preparations SET data=? WHERE id=?',(json.dumps(latest),plan['id']))
     plan.update(latest)
 
-def prepare(source,work,identity,mode,config,progress=lambda **kw:None,stopped=lambda:False):
+def prepare(source,work,identity,mode,config,progress=lambda **kw:None,stopped=lambda:False,*,processing=None):
+    from app.processing_tasks import enabled
+    if enabled(processing):
+        from app.processing_tasks import convert
+        result=convert(processing,source,work,mode,config,progress,stopped)
+        if result is not None:return result
     from app.mmf_repack import repack,archive_name
     from app.release_images import is_archive,listing
     from app.draco_conversion import policy
@@ -61,6 +67,7 @@ def clean_uploaded_copies(manager,plan):
         path.unlink()
     state['originals_removed']=True;state.pop('cleanup_warning',None);save_storage(manager,plan)
 
+@remote_checks
 def after_upload(manager,plan,upload):
     """Called only after verified delivery. Storage failure never undoes upload."""
     from app.mmf_release_prepare import rows,verified
@@ -90,7 +97,9 @@ def after_upload(manager,plan,upload):
                 verified(record['path'],record,plan['base'],lambda n:progress(bytes=done+n))
                 done+=record['size']
             identity=hashlib.sha256(json.dumps([plan['id'],originals,mode,naming],sort_keys=True).encode()).hexdigest()
-            if mode!='off':outputs,report=prepare(Path(originals[0]['path']),work,identity,mode,config,progress,stopped)
+            if mode!='off':
+                from app.processing_tasks import context
+                outputs,report=prepare(Path(originals[0]['path']),work,identity,mode,config,progress,stopped,processing=context(manager.store,inputs=[Path(r['path']) for r in originals],config=config,base=plan['base']))
             else:outputs=[];report={'converted':[],'skipped':[]}
             if not report['converted']:outputs=[Path(r['path']) for r in originals]
             from app.storage_naming import names as storage_names

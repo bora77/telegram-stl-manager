@@ -3,6 +3,7 @@ import fcntl
 import json
 import os
 from pathlib import Path, PurePosixPath
+from app.processing_verification import remote_checks,image_delivery_batch
 import re
 import shutil
 import stat
@@ -62,6 +63,10 @@ def application_status(store):
     # Publish only the per-file outcome needed by the live table. The recovery
     # identities and extraction manifests remain in the private journal.
     result = {k: v for k, v in job.items() if k not in ('groups', 'mount','collage_results')}
+    folders={}
+    for group in job.get('groups',[]):folders.setdefault(group.get('release_directory') or group['month'],[]).append(group)
+    result.update(folder_total=len(folders),folder_done=sum(all(g['state']=='completed' for g in groups) for groups in folders.values()),
+                  folder_review=sum(all(g['state'] in ('completed','needs_review') for g in groups) and any(g['state']=='needs_review' for g in groups) for groups in folders.values()))
     result['repair_files']=[{'filename':r['item']['filename'],'bytes_total':r['item']['bytes_total'],
                              'local_bytes':r['original']['identity']['size'] if r['original'] else None} for r in candidates(job,plan)]
     result['warnings']=[group['key']+' · '+warning for group in job.get('groups',[]) for warning in group.get('image_warnings',[])]
@@ -384,10 +389,16 @@ def start_application(store, payload, resume=False, repair=False):
             if not previous or previous['id'] != payload.get('job_id') or (previous['state'] not in RETRYABLE and not has_skipped_releases(previous)):
                 raise ValueError('No interrupted organization is available to resume.')
             job = json.loads(path.read_text())
+            if job.get('release_folder'):
+                folder=job['release_folder']
+                if not safe_filename(folder) or any((g.get('release_directory') or g['month'])!=folder for g in job['groups']):raise ValueError('Saved folder scope is invalid.')
+                plan={**plan,'files':[f for f in plan.get('files',[]) if (f.get('release_directory') or f.get('month'))==folder]}
+                if 'version_groups' in plan:plan['version_groups']={k:g for k,g in plan['version_groups'].items() if (g.get('release_directory') or g['month'])==folder}
             from app.organizer_versions import upgrade
             if upgrade(job,plan):
                 backup=store.root/'data/organizer-jobs'/(job['id']+'.before-version-selection.json')
                 if not backup.exists():store.atomic_write(backup,json.loads(path.read_text()))
+            if job.get('release_folder') and any((g.get('release_directory') or g['month'])!=job['release_folder'] for g in job['groups']):raise ValueError('Folder scope changed during recovery.')
             if regroup_saved_volumes(job):
                 backup = store.root / 'data/organizer-jobs' / (job['id'] + '.before-volume-grouping.json')
                 if not backup.exists():store.atomic_write(backup, json.loads(path.read_text()))
@@ -413,7 +424,23 @@ def start_application(store, payload, resume=False, repair=False):
             catalog = json.loads((store.root / 'data/creators.json').read_text())['creators']
             if not any(c['topic_url'] == plan['topic_url'] and c['within_approved_group'] for c in catalog):
                 raise ValueError('Artist is outside the approved Table of Contents.')
-            groups = ready_groups(plan,create_collages=payload.get('create_collages',False))
+            folder=payload.get('release_folder')
+            if 'release_folder' in payload and (not isinstance(folder,str) or not safe_filename(folder)):
+                raise ValueError('Choose a release folder from this preview.')
+            results=plan.get('folder_results',{})
+            if folder is not None and folder in results:
+                raise ValueError('This folder was already applied or needs a retry. Resume its saved job or run a fresh preview.')
+            if folder is None and any(r.get('state')!='complete' for r in results.values()):
+                raise ValueError('A folder has unfinished work. Resume it or run a fresh preview before applying all folders.')
+            done_folders={name for name,result in results.items() if result.get('state')=='complete'}
+            belongs=lambda item:(item.get('release_directory') or item.get('month'))
+            scoped={**plan,'files':[f for f in plan['files'] if (belongs(f)==folder if folder is not None else belongs(f) not in done_folders)]}
+            if not scoped['files']:raise ValueError('No remaining files in the selected release folder.')
+            if 'version_groups' in plan:
+                scoped['version_groups']={key:g for key,g in plan['version_groups'].items() if (belongs(g)==folder if folder is not None else belongs(g) not in done_folders)}
+            scoped['collage_name_plan']={name:rows for name,rows in plan.get('collage_name_plan',{}).items() if (name==folder if folder is not None else name not in done_folders)}
+            groups = ready_groups(scoped,create_collages=payload.get('create_collages',False))
+            if folder is not None and any(belongs(g)!=folder for g in groups):raise ValueError('Folder scope differs from the preview.')
             if not groups:raise ValueError('No matched files with monthly destinations are ready to apply.')
             pinned = PinnedFolder(plan['base'], plan['creator_folder'])
             try:mounted = list(pinned.mount)
@@ -428,6 +455,7 @@ def start_application(store, payload, resume=False, repair=False):
                        skipped_files=len(plan['files'])-sum(len(g['records']) for g in groups))
             job['storage_mode']=plan.get('storage_mode','off');job['storage_config']=plan.get('storage_config',{})
             job['create_collages']=payload.get('create_collages',False)
+            job['release_folder']=folder
         if not job.get('create_collages'):job.update(collage_failed=0,collage_warnings=[])
         job.update(state='starting', message='Preparing the saved organization plan.', heartbeat=time.time())
         store.atomic_write(path, job)
@@ -447,6 +475,12 @@ class ApplyWorker:
         normalize_image_results(self.job)
         self.work = store.root / 'data/organizer-work' / job_id
         self.last_update = 0
+        self.prefetch=None
+        self.processing_host=None
+        config=store.config()
+        if config.get('processing_device','local')!='local':
+            from app.processing import Processing
+            self.processing_host=Processing(store.root).worker(config['processing_device'])['name']
 
     def stopped(self):return (self.store.root / 'data/organizer-stop').exists()
 
@@ -465,22 +499,41 @@ class ApplyWorker:
     def progress(self, phase, message, done=None, total=None, unit='bytes', **extra):
         if self.stopped():raise InterruptedError('Organization stopped. Resume to continue.')
         now=time.monotonic()
-        if phase==self.job.get('phase') and now-self.last_update<.8:return
+        extra.setdefault('processing_host',None)
+        if phase==self.job.get('phase') and extra['processing_host']==self.job.get('processing_host') and now-self.last_update<.8:return
         self.last_update=now
         self.save(state='running',phase=phase,message=message,progress_done=done,progress_total=total,progress_unit=unit,**extra)
+
+    def image_begin(self,release,stages,reuse=False):
+        old=self.job.get('image_work',{})
+        if reuse and old.get('release')==release and not old.get('complete'):return
+        self.job['image_work']={'release':release,'stages':stages,'value':0,'known':False,'complete':False}
+
+    def verification_progress(self,phase,message,done,total):
+        self.progress(self.job.get('phase','verifying'),message,done,total,'bytes',processing_host=None if phase.startswith('local_') else self.processing_host)
+
+    def image_advance(self,stage,done=None,total=None):
+        state=self.job.get('image_work',{});stages=state.get('stages',[])
+        if stage not in stages:return
+        index=stages.index(stage);fraction=min(1,max(0,(done or 0)/total)) if total and total>0 else 0
+        state.update(stage=stage,value=max(state.get('value',0),(index+fraction)/len(stages)),known=bool(index or total))
+        state['complete']=state['value']>=1
 
     def images(self, group, pinned, work, *, locations=None):
         if not self.job['extract_images']:return None
         destination=pinned.path/group.get('release_directory',group['month'])/'release_images'
         saved=self.store.history.image_extraction(self.job['topic_url'],group['records'],destination)
         if saved:
+            self.image_begin(group.get('release_directory',group['month']),['analyze','render'])
             group.update(images=saved['images'],image_warnings=saved['warnings'],image_status=saved['state'],
                          images_extracted_at=saved['completed_at'],images_reused=True)
             self.save(message='Images already extracted; using saved status.')
             return saved['images']
         images_work=work/'images'
+        self.image_begin(group.get('release_directory',group['month']),(['input_check'] if self.processing_host else [])+['prepare','extract','save']+(['analyze','render'] if self.job.get('create_collages') else []))
         if group.get('images') is None:
-            if images_work.exists():shutil.rmtree(images_work)
+            prefetched=self.prefetch.take(group,pinned,images_work) if self.prefetch else None
+            if not prefetched and images_work.exists():shutil.rmtree(images_work)
             if locations is None:locations=[(r,pinned.path/pinned.locate(r)) for r in group['records']]
             locations.sort(key=lambda pair:volume_key(pair[0]['filename'])[1])
             first=locations[0][1]
@@ -504,11 +557,15 @@ class ApplyWorker:
                 first=inputs/first.name
             started=time.monotonic()
             def progress(stage,count,total,done,expected):
+                self.image_advance('prepare' if stage in ('listing','checking_parts') else 'extract',done,expected)
                 label={'listing':'Reading archive contents','checking_parts':'Checking archive parts','extracting':'Extracting images','recovering':'Recovering readable images','complete':'Images extracted'}[stage]
                 self.progress('extracting',label+' · '+first.name,done,expected,'percent' if stage=='checking_parts' else 'bytes',
                               images_done=count,images_total=total,elapsed_seconds=time.monotonic()-started)
             group['image_warnings']=[]
-            extracted=extract_images(first,images_work,progress,self.stopped,warnings=group['image_warnings'])
+            from app.processing_tasks import context
+            if prefetched:extracted=prefetched['files'];group['image_warnings']=prefetched['warnings']
+            else:extracted=extract_images(first,images_work,progress,self.stopped,warnings=group['image_warnings'],processing=context(self.store,inputs=[p for _,p in locations],base=self.job['base'],status=lambda phase,message,done,total:self.progress('extracting',message,done,total,'bytes',processing_host=None if phase=='remote_preparing' else self.processing_host)))
+            self.image_advance('extract',1,1)
             manifest=[]
             for image in extracted:
                 relative=str(image.relative_to(images_work/'output'))
@@ -518,25 +575,31 @@ class ApplyWorker:
             self.save()
         images=group['images']
         image_total=sum(i['size'] for i in images);delivered=0;meter=TransferMeter()
-        for entry in images:
-            self.check()
-            source=images_work/'output'/entry['source_path']
-            if not source.is_file() or source.stat().st_size!=entry['size'] or digest(source)!=entry['sha256']:
-                raise ValueError('Saved local image changed; organization needs review.')
-            def progress(done,total):
-                sample=meter.sample(delivered+done)
-                self.progress('images','Moving release images to the destination',delivered+done,image_total,speed_bps=sample['download_speed_bps'])
-            def phase(value):
-                self.progress('images','Verifying release images at the destination' if value=='verifying' else 'Moving release images to the destination',delivered,image_total)
-            target,size,checksum=deliver(source,self.job['base'],self.job['creator_folder'],group['month'],entry['path'],progress,phase,subdirectories=('release_images',),release_directory=group.get('release_directory'))
-            if size!=entry['size'] or checksum!=entry['sha256']:raise ValueError('Delivered image differs from its saved manifest.')
-            delivered+=entry['size']
+        from app.processing_verification import current
+        if current() and images:current().files([images_work/'output'/entry['source_path'] for entry in images],[entry['sha256'] for entry in images])
+        with image_delivery_batch():
+            for entry in images:
+                self.check()
+                source=images_work/'output'/entry['source_path']
+                if not source.is_file() or source.stat().st_size!=entry['size'] or digest(source)!=entry['sha256']:
+                    raise ValueError('Saved local image changed; organization needs review.')
+                def progress(done,total):
+                    self.image_advance('save',delivered+done,image_total)
+                    sample=meter.sample(delivered+done)
+                    self.progress('images','Moving release images to the destination',delivered+done,image_total,speed_bps=sample['download_speed_bps'])
+                def phase(value):
+                    self.progress('images','Verifying release images at the destination' if value=='verifying' else 'Moving release images to the destination',delivered,image_total)
+                target,size,checksum=deliver(source,self.job['base'],self.job['creator_folder'],group['month'],entry['path'],progress,phase,subdirectories=('release_images',),release_directory=group.get('release_directory'))
+                if size!=entry['size'] or checksum!=entry['sha256']:raise ValueError('Delivered image differs from its saved manifest.')
+                delivered+=entry['size']
+        self.image_advance('save',1,1)
         saved=self.store.history.record_image_extraction(self.job['topic_url'],group['records'],images,destination,
                                                         warnings=group.get('image_warnings',[]))
         group.update(image_status=saved['state'],images_extracted_at=saved['completed_at'])
         self.save()
         return images
 
+    @remote_checks
     def execute(self):
         pinned=None
         try:
@@ -545,6 +608,8 @@ class ApplyWorker:
             from app.organizer_collages import coverage
             coverage(self.job);self.save()
             self.work.mkdir(parents=True,exist_ok=True,mode=0o700)
+            from app.organizer_prefetch import ImagePrefetch
+            self.prefetch=ImagePrefetch(self)
             self.job.update(files_review=0,releases_review=0)
             for index,group in enumerate(self.job['groups']):
                 if group['state']=='completed':continue
@@ -553,7 +618,7 @@ class ApplyWorker:
                 def waiting():self.progress('waiting','Waiting for download of '+self.job['creator']+' · '+group['month'],current_release=group['key'])
                 try:
                     with release_lock(self.store.root,self.job['base'],self.job['creator_folder'],group.get('release_directory',group['month']),self.stopped,waiting):
-                        self.save(state='running',phase='preparing',message='Organizing '+group['key'],current_release=group['key'],progress_done=0,progress_total=None)
+                        self.save(state='running',phase='preparing',message='Organizing '+group['key'],current_release=group['key'],current_release_label=group.get('release_directory',group['month']),progress_done=0,progress_total=None)
                         work=self.work/str(group.get('work_index',index));work.mkdir(exist_ok=True)
                         if group.get('storage',{}).get('committed'):
                             images=group.get('images')
@@ -598,7 +663,9 @@ class ApplyWorker:
                             self.progress('recording','Recording completed files in download history',self.job['files_done'],self.job['files_total'],'files')
                             if not group.get('storage_only'):self.store.history.import_organized(self.job,group['records'],images,pinned.path/group.get('release_directory',group['month'])/'release_images',image_warnings=group.get('image_warnings',[]))
                         from app.organizer_storage import apply as store_group
-                        store_group(self,group,pinned,work,images)
+                        from app.io_retry import retry
+                        retry(lambda:store_group(self,group,pinned,work,images),self.check,
+                            lambda attempt,delay,error:self.progress('storage_retry',f'Storage I/O error · retry {attempt}/3 in {delay}s · '+group['key'],None,None))
                         group['state']='completed'
                         self.job['releases_done']+=1
                         self.job['files_done']+=sum(not record.get('recorded') for record in group['records'])
@@ -623,9 +690,11 @@ class ApplyWorker:
                     self.job['files_review']+=sum(not r.get('recorded') for r in group['records'])
                     self.save()
                 from app.organizer_collages import generate_ready
+                if self.prefetch:self.prefetch.advance(group)
                 generate_ready(self)
             from app.organizer_collages import generate_ready
             generate_ready(self)
+            if self.prefetch:self.prefetch.close()
             warning_count=sum(len(g.get('image_warnings',[])) for g in self.job['groups'])
             message='Organization complete. Successfully organized files are recorded as downloaded.'
             if self.job['releases_review']:
@@ -633,11 +702,23 @@ class ApplyWorker:
             if warning_count:message+=' '+str(warning_count)+' image warning(s); recoverable images were kept'+(' and original archives remain intact.' if self.job.get('storage_mode','off')=='off' else '. Verified storage conversion was applied where possible.')
             if self.job.get('create_collages'):
                 summary=self.job.get('collage_summary',{});message+=f" Collages: {summary.get('created',0)} created, {summary.get('existing',0)} existing kept, {summary.get('no_images',0)} without images, {summary.get('draft',0)} manual drafts kept, {summary.get('failed',0)} need retry."
+            if self.job.get('release_folder'):
+                from app.folder_organizer import Organizer
+                plan_path=Organizer(self.store).path
+                plan=json.loads(plan_path.read_text())
+                if plan.get('id')==self.job['plan_id']:
+                    status=application_status(self.store)
+                    plan.setdefault('folder_results',{})[self.job['release_folder']]={'job_id':self.job['id'],
+                        'state':'review' if self.job['releases_review'] or self.job.get('collage_failed') else 'complete',
+                        'files':status['files'],'collage_coverage':self.job.get('collage_coverage',{})}
+                    self.store.atomic_write(plan_path,plan)
             self.save(state='completed',phase='completed',message=message,finished_at=datetime.now(timezone.utc).isoformat(),progress_done=self.job['files_done'],progress_total=self.job['files_total'],progress_unit='files')
             if not self.job['releases_review'] and self.work.exists():shutil.rmtree(self.work,ignore_errors=True)
         except Exception as error:
+            if self.prefetch:self.prefetch.close()
             self.save(state='stopped' if self.stopped() else 'failed',message=str(error))
         finally:
+            if self.prefetch:self.prefetch.close()
             if pinned:pinned.close()
 
 

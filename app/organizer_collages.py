@@ -75,6 +75,7 @@ def create_missing(worker,month):
             worker.save();return
         images=directory/'release_images'
         if not images.is_dir() or images.is_symlink():entry.update(state='no_images',message='No release_images folder available.');worker.save();return
+        worker.image_begin(month,['analyze','render'],reuse=True)
         worker.progress('collage_indexing','Reading release images · '+month,None,None,'images')
         opened=collages.index(folder,month);ids=[r['id'] for r in opened['images'] if not r['reason']]
         if not ids:entry.update(state='no_images',message='No readable release images.');worker.save();return
@@ -85,7 +86,10 @@ def create_missing(worker,month):
             try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
             except BlockingIOError:raise ValueError('Auto-fill is busy; retry missing collages later.')
             job={'id':uuid.uuid4().hex,'release_id':opened['release']['id'],'image_ids':ids,'seed':0,'state':'running','done':0,'total':len(ids),'message':'Reading image sources…'}
-            suggest(collages,job,worker.stopped,lambda j:worker.progress('collage_analysis',j['message']+' · '+month,j['done'],j['total'],'images'))
+            def analysis_progress(j):
+                worker.image_advance('analyze',j['done'],j['total'])
+                worker.progress('collage_analysis',j['message']+' · '+month,j['done'],j['total'],'images',processing_host=j.get('processing_host'))
+            suggest(collages,job,worker.stopped,analysis_progress)
         worker.check()
         if job['state']!='complete':raise ValueError(job['message'])
         cards=entry.get('cards') or job['result']['cards']
@@ -116,11 +120,14 @@ def create_missing(worker,month):
             update=collages.update_export
             def progress(export_id,**values):
                 update(export_id,**values)
-                if values.get('state')!='failed':worker.progress('collage_saving',values.get('message','Saving collage')+' · '+month,values.get('done'),values.get('total'),'bytes')
+                fraction=.75+.25*min(1,(values.get('done') or 0)/values['total']) if values.get('state')=='saving' and values.get('total') else .25
+                worker.image_advance('render',index+fraction,len(drafts))
+                if values.get('state')!='failed':worker.progress('collage_saving',values.get('message','Saving collage')+' · '+month,values.get('done'),values.get('total'),'bytes',processing_host=getattr(collages,'processing_host',None))
             collages.update_export=progress
             export_ids=[]
             for index,card in enumerate(drafts):
                 worker.check()
+                worker.image_advance('render',index,len(drafts))
                 worker.progress('collage_rendering',f'Collage {index+1}/{len(drafts)} · '+card['name']+' · '+month,index,len(drafts),'collages')
                 previous=owned.get(card['id'])
                 if previous:
@@ -143,9 +150,11 @@ def create_missing(worker,month):
                 exported=collages.export_status(export_id)
                 if exported['state']!='completed':raise ValueError(exported['message'])
                 export_ids.append(export_id)
+                worker.image_advance('render',index+1,len(drafts))
             from app.collage_sets import finalize
             finalize(collages,{'release_id':opened['release']['id'],'export_ids':export_ids},release_locked=True)
             entry.update(state='created',collage_count=len(export_ids),message=f'{len(export_ids)} square collage(s) created.')
+            worker.image_advance('render',1,1)
             worker.save()
 
 def generate_ready(worker):

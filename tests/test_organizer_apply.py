@@ -24,6 +24,25 @@ def release_path(folder, month):
 
 
 class OrganizerApplyTests(unittest.TestCase):
+    def test_transient_storage_error_retries_without_double_counting(self):
+        import errno
+        from app.organizer_storage import apply as actual
+        from app.io_retry import retry as bounded_retry
+        with tempfile.TemporaryDirectory() as temporary:
+            store,folder=self.setup_store(Path(temporary));self.archive(folder/'Example 2026-01.zip')
+            config=store.config();config['storage_naming_template']='{artist} - {month} - {model}';store.atomic_write(store.config_path,config)
+            plan=self.preview(store,folder);plan['storage_config']={**plan.get('storage_config',{}),'storage_naming_template':config['storage_naming_template']};store.atomic_write(Organizer(store).path,plan)
+            job_id=self.start(store);calls=[]
+            def transient(*args):
+                calls.append(1);actual(*args)
+                if len(calls)==1:raise OSError(errno.EIO,'Temporary NAS failure after storage commit')
+            with patch('app.organizer_storage.apply',side_effect=transient),patch('app.io_retry.retry',side_effect=lambda op,check,notice:bounded_retry(op,check,notice,delays=(0,0,0))):
+                ApplyWorker(store,job_id).execute()
+            job=self.job(store)
+            self.assertEqual(len(calls),2);self.assertEqual(job['state'],'completed')
+            self.assertEqual(job['files_done'],1);self.assertEqual(job['releases_done'],1);self.assertEqual(job['releases_review'],0)
+            self.assertTrue(store.history.was_downloaded(100))
+
     def test_named_release_stays_put_and_images_use_same_folder(self):
         with tempfile.TemporaryDirectory() as temporary:
             store,folder=self.setup_store(Path(temporary))

@@ -8,6 +8,14 @@ from app.subscription_store import SubscriptionStore
 from app.download_history import DownloadHistory
 
 class StoreTests(unittest.TestCase):
+    def test_processing_defaults_local_and_requires_paired_worker(self):
+        from app.processing import Processing
+        current=self.store.config();self.assertEqual(current['processing_device'],'local');self.assertEqual(current['processing_fallback'],'wait')
+        with self.assertRaises(ValueError):self.store.save_config({'revision':current['revision'],'download_directory':str(self.root),'processing_device':'a'*32})
+        pairing=Processing(self.root).add('Workstation')
+        result=self.store.save_config({'revision':current['revision'],'download_directory':str(self.root),'processing_device':pairing['worker'],'processing_fallback':'local'})
+        self.assertEqual(result['processing_device'],pairing['worker']);self.assertNotIn(pairing['key'],json.dumps(result))
+
     def test_download_queue_does_not_evaluate_organizer_results(self):
         import fcntl
         from unittest.mock import patch

@@ -227,6 +227,7 @@ class Organizer:
         if job:
             plan['application']=job
             if job['state'] in RUNNING:plan.update(state='applying',message=job['message'])
+        plan['supports_folder_apply']=True
         return plan
 
     def dismiss_finished(self):
@@ -259,6 +260,8 @@ class Organizer:
         if not creator:
             raise ValueError('Choose an artist from the approved Table of Contents.')
         folder = payload.get('creator_folder')
+        from app.processing_protocol import SPACE
+        if isinstance(folder,str) and folder.casefold()==SPACE:raise ValueError('The processing workspace cannot be organized as an artist folder.')
         if not isinstance(folder, str) or folder in ('', '.', '..') or re.search(r'[\\/\x00]', folder):
             raise ValueError('Choose one artist folder under the configured download directory.')
         base = Path(self.store.config()['download_directory'])

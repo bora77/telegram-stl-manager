@@ -540,6 +540,7 @@ class WorkerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root=Path(temp);state=root/'telegram';state.mkdir();base=root/'destination';base.mkdir()
             store=SubscriptionStore(configure_source(root))
+            store.atomic_write(store.config_path,{'revision':0,'download_directory':str(base)})
             topic='https://t.me/c/123456789/200'
             sub={'creator':'Example','topic_url':topic,'creator_folder':'Example','download_scope':'future','start_month':'2026-09'}
             store.atomic_write(root/'data/run.json',{'id':'test','state':'starting','subscriptions':[sub],'download_directory':str(base),'warnings':[],'creators_done':0})

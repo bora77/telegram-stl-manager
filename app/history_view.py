@@ -7,6 +7,7 @@ from pathlib import Path
 import sqlite3
 import stat
 import threading
+import time
 import math
 from datetime import datetime,timezone
 from app.collage_sets import read as read_set
@@ -100,6 +101,9 @@ class HistoryView:
         directory=group.get('directory')
         if not directory:return [],'No saved release folder'
         directory=self.safe_file(Path(directory),base)
+        if not directory.is_dir() and re.fullmatch(r'20\d{2}-(0[1-9]|1[0-2])',group['release']):
+            from app.release_rules import existing_release_directory
+            directory=self.safe_file(directory.parent/existing_release_directory(directory.parent,group['release']),base)
         if not directory.is_dir():return [],'Release folder unavailable'
         manifest=read_set(directory)
         if manifest:
@@ -109,8 +113,8 @@ class HistoryView:
             candidates=[]
             for p in directory.iterdir():
                 if p.suffix.lower() not in ('.jpg','.jpeg','.png','.webp'):continue
-                name=p.stem.casefold();compact=lambda value:re.sub(r'[^a-z0-9]','',value.casefold())
-                if 'collage' in name or compact(name).startswith(compact(group['artist'])) or compact(name).startswith(compact(directory.name)):candidates.append(p)
+                # User-created collages are allowed to have arbitrary names.
+                candidates.append(p)
             if directory.parent==base and group['release']!='Undated':
                 candidates=[p for p in candidates if group['release'] in p.name]
         images=[]
@@ -130,9 +134,9 @@ class HistoryView:
             relevant={'Telegram','Organizer'} if source=='Telegram' else {source} if source else set(group['sources'])
             group['completed_at']=max((time for name,time in group['completed_by_source'].items() if name in relevant),default=0)
         source_groups.sort(key=lambda g:(-g['completed_at'],g['artist'].casefold(),g['release']))
-        latest={}
-        for group in source_groups:latest.setdefault(group['artist_key'],group)
-        groups=[g for g in latest.values() if (not search or search in (g['artist']+' '+g['release']).casefold()) and (not month or g['release']==month)]
+        now=time.time();cutoff=now-30*24*60*60
+        recent=[g for g in source_groups if cutoff<=g['completed_at']<=now]
+        groups=[g for g in recent if (not search or search in (g['artist']+' '+g['release']).casefold()) and (not month or g['release']==month)]
         page=min(page,max(0,(len(groups)-1)//20));visible=groups[page*20:page*20+20];base=Path(self.store.config()['download_directory']).absolute()
         available=True
         try:mount_identity(base)
@@ -141,7 +145,14 @@ class HistoryView:
             try:images,message=self.gallery(group,base) if available else ([], 'Storage unavailable')
             except (OSError,ValueError):images,message=[],'Collages unavailable'
             group['collages']=images;group['image_status']=message;group.pop('directory',None)
-        return {'groups':visible,'page':page,'total':len(groups),'pages':max(1,(len(groups)+19)//20),'artists':len(latest),'releases':len(source_groups),'storage_available':available}
+        backfill=None
+        if source in ('','Telegram'):
+            try:
+                saved=json.loads((self.store.root/'data/collages/backfill-status.json').read_text())
+                backfill={k:saved.get(k) for k in ('state','done','total','created','collages','existing','draft','no_images','failed','current','message','heartbeat')}
+                if backfill['state']=='running' and time.time()-float(backfill.get('heartbeat') or 0)>120:backfill.update(state='interrupted',message='The backfill stopped reporting progress; saved work is retained.')
+            except (OSError,ValueError):pass
+        return {'groups':visible,'page':page,'total':len(groups),'pages':max(1,(len(groups)+19)//20),'artists':len({g['artist_key'] for g in recent}),'releases':len(recent),'storage_available':available,'backfill':backfill,'window_days':30}
 
     def image(self,key):
         with self.lock:record=self.images.get(key)

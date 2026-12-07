@@ -20,10 +20,10 @@ class MissingCollageStore(CollageStore):
 def existing(directory,folder,month):
     if directory.is_symlink():raise ValueError('Collage release directory is a symbolic link.')
     if (directory/'.collage-set.json').exists():return True
-    stems=[Path(collage_filename({'folder':folder,'month':month},legacy=old)).stem.casefold() for old in (False,True)]
     if not directory.is_dir():return False
-    return any(p.suffix.lower() in ('.jpg','.jpeg','.png','.webp') and
-               (any(p.stem.casefold()==stem or p.stem.casefold().startswith((stem+'-',stem+' - ')) for stem in stems) or 'collage' in p.stem.casefold())
+    # A user collage may have any filename. Treat all images beside the
+    # archives conservatively as intentional; extracted images live below.
+    return any(p.suffix.lower() in ('.jpg','.jpeg','.png','.webp')
                for p in directory.iterdir() if p.is_file() or p.is_symlink())
 
 def coverage(plan, months=None):
@@ -64,6 +64,10 @@ def create_missing(worker,month):
         # A partial set owned by this job may be continued; never replace user work.
         owned=entry.get('exports',{})
         partial=bool(owned) and entry.get('state')!='created' and not (directory/'.collage-set.json').exists()
+        if partial:
+            own_names={collages.export_status(export_id)['filename'] for export_id in owned.values()}
+            if any(p.suffix.lower() in ('.jpg','.jpeg','.png','.webp') and p.name not in own_names for p in directory.iterdir()):
+                entry.update(state='existing',message='User image added beside the archives; automatic collage retry skipped.');worker.save();return
         if existing(directory,folder,month) and not partial:
             own=None
             if entry.get('export_id'):
@@ -80,7 +84,10 @@ def create_missing(worker,month):
         opened=collages.index(folder,month);ids=[r['id'] for r in opened['images'] if not r['reason']]
         if not ids:entry.update(state='no_images',message='No readable release images.');worker.save();return
         # Do not silently finish or replace someone else's manual editor draft.
-        if opened['revision'] and opened['revision']!=entry.get('draft_revision'):
+        with collages.db() as db:
+            drafts=db.execute('SELECT r.id,s.revision FROM releases r JOIN selections s ON s.release_id=r.id WHERE r.base=? AND r.folder=? AND r.month=? AND s.revision>0',
+                              (str(base.resolve()),folder,month)).fetchall()
+        if any(r['id']!=opened['release']['id'] or r['revision']!=entry.get('draft_revision') for r in drafts):
             entry.update(state='draft',message='Existing manual collage draft kept; finish it in the editor.');worker.save();return
         with (collages.cache/'auto-worker.lock').open('a') as lock:
             try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
@@ -152,6 +159,8 @@ def create_missing(worker,month):
                 export_ids.append(export_id)
                 worker.image_advance('render',index+1,len(drafts))
             from app.collage_sets import finalize
+            if (directory/'.collage-set.json').exists():
+                entry.update(state='existing',message='A saved collage set appeared during processing; it was preserved.');worker.save();return
             finalize(collages,{'release_id':opened['release']['id'],'export_ids':export_ids},release_locked=True)
             entry.update(state='created',collage_count=len(export_ids),message=f'{len(export_ids)} square collage(s) created.')
             worker.image_advance('render',1,1)

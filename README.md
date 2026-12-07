@@ -523,12 +523,22 @@ Tag assignments stay local.
 
 ## Preparing and publishing releases
 
-**Download history**, beneath each queue, shows that platform's most recently
-downloaded release per artist, sorted by download completion time, newest first.
+Telegram downloads automatically create missing square collage sets after all
+queued archives for an artist/month have been saved and their images extracted.
+They use the same model grouping and Auto-fill as the organizer, including
+multiple collages where appropriate. Existing collages and manual drafts are
+preserved. Collage failures leave downloads recorded and show a warning; Stop
+and Resume retain partial collage work without downloading the archives again.
+
+**Download history**, beneath each queue, shows that platform's downloads completed
+in the last 30 days, sorted by completion time, newest first. It does not add an
+entry for artists whose last download is older than that window.
 Telegram history also includes organizer-recorded
 archives. Filter by artist or month, and click a saved collage thumbnail for a larger preview with
 previous/next controls. History remains recorded when files move or storage is
 offline; images are shown only when their saved release folder is accessible.
+The collage preview supports zoom buttons, mouse-wheel or touch-pinch zoom,
+dragging to pan, and Fit to reset. Keyboard +/− zoom and 0 resets the view.
 
 MMF and Gumroad share this workflow:
 

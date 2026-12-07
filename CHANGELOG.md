@@ -1,5 +1,16 @@
 # Version history
 
+## 0.2.24
+
+- Show a compact recent-download history beneath each queue: downloads from the last 30 days, newest first, with artist, release and size beside a collage thumbnail.
+- Zoom collage previews with buttons, mouse wheel or touch pinch; drag to pan and use Fit to reset.
+- Automatically create missing square collage sets after Telegram downloads finish each artist/month, using the same model grouping as the organizer. Existing user images and manual drafts are preserved.
+- Prepare queued release archives while another release uploads or completes its bot conversation. Uploads and bot conversations remain sequential.
+- Return to the originating queue and release after saving collages successfully, and prevent delayed responses from restoring stale queue controls.
+- Recognize saved images in renamed release folders and keep completed backfill progress out of the normal history view.
+
+Update using the Windows in-app updater or your Docker platform's update launcher. Finish active tasks before updating. Existing settings, sessions and download history are retained. The optional processing worker receives matching code updates from the manager when connected and idle.
+
 ## 0.2.23
 
 - Show download history beneath each queue, with the most recently downloaded release per artist, newest completion first, and saved collage previews.

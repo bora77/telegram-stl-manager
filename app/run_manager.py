@@ -60,7 +60,8 @@ def current_run_warnings(data,history):
     scans=[w for w in scans if not prefixes or not w.startswith(prefixes)]
     data['scan_warnings']=list(scans)
     problems=[] if data.get('state') in ('starting','scanning') else history.run_warnings(data['id'])
-    data['warnings']=list(dict.fromkeys(scans+problems))
+    collages=[job['warning'] for job in data.get('download_collage_jobs',{}).values() if job.get('warning')]
+    data['warnings']=list(dict.fromkeys(scans+problems+collages))
 
 
 class RunManager:

@@ -1,5 +1,7 @@
 {
   "files": [
+    "app/download_collages.py",
+    "tests/test_download_collages.py",
     "templates/history-panel.html",
     "app/history_view.py",
     "web/history-view.js",

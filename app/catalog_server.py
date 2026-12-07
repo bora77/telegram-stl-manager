@@ -207,6 +207,11 @@ class Handler(SimpleHTTPRequestHandler):
         host=self.headers.get('Host')
         if not self.valid_host() or self.headers.get('Origin') != 'http://'+host:
             self.reply_json({'error':'This action must come from the local catalog.'},403);return
+        if self.path=='/api/history/backfill/stop':
+            if SETUP.setup_required or SETUP.consent_required():self.reply_json({'error':'Complete setup first.'},403);return
+            directory=self.root/'data/collages';directory.mkdir(exist_ok=True)
+            (directory/'backfill-stop').touch(mode=0o600)
+            self.reply_json({'stopping':True});return
         if self.path=='/api/updates/docker':
             try:
                 length=int(self.headers.get('Content-Length','0'))

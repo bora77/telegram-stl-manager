@@ -51,7 +51,11 @@ function renderRunActivity(queue){
   const run=queue.run,state=queue.worker_state,ended=['completed','needs_review'].includes(state);
   document.getElementById('run-activity').dataset.active=String(queue.active);
   const phase=ended&&queue.completed_files<queue.total_files?'Download error · run incomplete':({starting:'Starting run',scanning:'Checking Telegram files',downloading:'Downloading file',extracting:'Extracting release images',copying:'Moving file to destination',completed:'Run complete',needs_review:'Run needs attention',failed:'Run stopped with an error',interrupted:'Run interrupted',stopped:'Run stopped'})[state]||'Ready';
-  document.getElementById('run-phase').textContent=phase;
+  document.getElementById('run-phase').textContent=run.collage_phase?'Creating release collages':phase;
+  let collageProgress=document.getElementById('download-collage-progress');
+  if(!collageProgress){collageProgress=document.createElement('progress');collageProgress.id='download-collage-progress';collageProgress.style.width='100%';collageProgress.setAttribute('aria-label','Automatic collage progress');document.getElementById('run-activity').append(collageProgress)}
+  collageProgress.hidden=!run.collage_phase;
+  if(run.collage_phase){collageProgress.max=run.collage_total||1;if(run.collage_total>0)collageProgress.value=run.collage_done||0;else collageProgress.removeAttribute('value')}
   document.getElementById('run-phase').style.color=['failed','interrupted','needs_review'].includes(state)?'#a12632':'';
   const started=run.resumed_at||run.started_at;
   const seconds=started?(Date.parse(run.finished_at||new Date().toISOString())-Date.parse(started))/1000:null;

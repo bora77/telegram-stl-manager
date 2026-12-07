@@ -454,6 +454,8 @@ class Worker:
                     if not remaining[sub['topic_url'],month]:
                         with release_lock(ROOT,self.run['download_directory'],sub['creator_folder'],month,self.stopped):
                             self.finish_pending(sub,month,keep_going=True)
+                        from app.download_collages import generate
+                        generate(self,sub,month)
                 except Exception as error:
                     if self.stopped():raise
                     self.warn(sub['creator']+' · '+item['filename']+': '+str(error))
@@ -478,6 +480,8 @@ class Worker:
             self.prepare_plan()
             if getattr(self.telegram,'use_service',False):self.execute_adaptive()
             else:self.execute_sequential()
+            from app.download_collages import finish_ready
+            finish_ready(self)
             self.run['warnings']=image_warnings(self.run['warnings'])
             from app.run_manager import update_run_outcome, current_run_warnings
             current_run_warnings(self.run,self.history)
@@ -526,6 +530,8 @@ class Worker:
                         self.transfer(sub,item,month)
                         group=self.archive_key(item['filename'],sub,month)[0]
                     self.finish_pending(sub)
+                from app.download_collages import generate
+                generate(self,sub,month)
             self.run['creators_done']+=1
 
 if __name__=='__main__':

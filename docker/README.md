@@ -2,6 +2,12 @@
 
 Copyright © 2026 trumphater77
 
+Telegram downloads automatically create missing square collage sets after an
+artist/month finishes. They reuse extracted images and the existing Auto-fill;
+no extra Docker dependency or service is required. Existing collages and manual
+drafts are preserved. Interrupted work stays resumable and completed downloads
+are retained if collage creation fails.
+
 Use this package on Linux or macOS. Docker builds the application and its dependencies;
 Python, Go, SQLite and 7-Zip do not need separate host installations. The first build
 requires internet access, at least 4 GB available to Docker, and room for staged downloads.

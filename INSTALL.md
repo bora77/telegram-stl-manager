@@ -916,6 +916,13 @@ See [CATALOG.md](CATALOG.md) for the application workflow and implementation not
 
 ## Optional processing worker
 
+Telegram downloads create missing collage sets automatically after each completed
+artist/month, using extracted images and the existing Auto-fill workflow. Existing
+collages and manual drafts are kept. No extra software or setup is required.
+The selected processing device also handles this image work. Interrupted collage
+work can resume with the saved download run; failed collage creation keeps the
+completed archives and reports a warning.
+
 The remote worker is **Beta**, intended for testers; Organize folders is no longer
 labelled Beta. Review remote processing results before relying on them regularly.
 Organizer Apply/Resume can prepare images from several upcoming releases on a

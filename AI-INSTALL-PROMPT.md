@@ -1,5 +1,12 @@
 # Prompt for an AI agent: install Telegram STL Manager
 
+Telegram downloads automatically create missing square collage sets from extracted
+images after an artist/month completes. This reuses the organizer's Auto-fill and
+the selected processing device; no extra dependency or configuration is needed.
+Existing collages and manual drafts are preserved. Stop/Resume keeps partial
+collage work and completed downloads; collage errors are reported without deleting
+or redownloading successful archives.
+
 MMF and Gumroad share a persistent upload queue. Waiting entries show their position
 and may prepare archives in one separate lane while the upload lane handles
 another release. Uploads and bot conversations stay sequential. A platform's

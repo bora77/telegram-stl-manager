@@ -17,11 +17,13 @@ class HistoryTests(unittest.TestCase):
         self.base=self.root/'downloads';self.base.mkdir()
         self.store.atomic_write(self.store.config_path,{'revision':0,'download_directory':str(self.base)})
         self.view=HistoryView(self.store)
+        clock=patch('app.history_view.time.time',return_value=completion_time('2026-12-07 12:00:00'));clock.start();self.addCleanup(clock.stop)
 
     def record(self,number=1,artist='Artist',month='2026-11',state='downloaded',origin='download',receipt=None):
         directory=self.base/artist/(artist+' '+month)
         with self.store.history.connect() as db:
             db.execute('INSERT INTO downloads(source_chat_id,source_message_id,creator,topic_url,filename,release_month,state,bytes_total,original_destination,origin,storage_receipt) VALUES(?,?,?,?,?,?,?,?,?,?,?)',('1',number,artist,'fixture','models.zip',month,state,123,str(directory/'models.zip'),origin,json.dumps(receipt) if receipt else None))
+            db.execute("UPDATE downloads SET completed_at='2026-12-01 12:00:00' WHERE source_message_id=?",(number,))
         return directory
 
     def test_completed_history_survives_missing_storage_and_excludes_failed(self):
@@ -63,20 +65,28 @@ class HistoryTests(unittest.TestCase):
         directory=self.record(receipt={'outputs':[{'destination':str(self.root/'private'/'outside.zip'),'size':12}]})
         self.assertEqual(self.view.view({})['groups'][0]['collages'],[])
 
-    def test_latest_per_artist_is_download_time_not_release_month_or_artist_order(self):
+    def test_recent_feed_uses_download_time_and_keeps_multiple_recent_releases(self):
         self.record(1,artist='Alpha',month='2026-11')
         self.record(2,artist='Alpha',month='2026-09')
         self.record(3,artist='Zulu',month='2026-10')
+        self.record(4,artist='Old artist',month='2026-11')
+        self.record(5,artist='Unknown date',month='2026-11')
         with self.store.history.connect() as db:
-            for number,date in [(1,'2026-12-01 12:00:00'),(2,'2026-12-03 12:00:00'),(3,'2026-12-04 12:00:00')]:
+            for number,date in [(1,'2026-12-01 12:00:00'),(2,'2026-12-03 12:00:00'),(3,'2026-12-04 12:00:00'),(4,'2026-11-06 12:00:00'),(5,None)]:
                 db.execute('UPDATE downloads SET completed_at=? WHERE source_message_id=?',(date,number))
         groups=self.view.view({})['groups']
-        self.assertEqual([(g['artist'],g['release']) for g in groups],[('Zulu','2026-10'),('Alpha','2026-09')])
+        self.assertEqual([(g['artist'],g['release']) for g in groups],[('Zulu','2026-10'),('Alpha','2026-09'),('Alpha','2026-11')])
         self.assertGreater(groups[0]['completed_at'],groups[1]['completed_at'])
-        self.assertEqual(self.view.view({'month':['2026-11']})['total'],0)
+        self.assertEqual(self.view.view({'month':['2026-11']})['total'],1)
 
     def test_epochs_and_sqlite_dates_use_the_same_utc_order(self):
         value=completion_time('2026-12-01 10:00:00')
         self.assertEqual(value,completion_time('2026-12-01T10:00:00Z'))
         self.assertEqual(value,completion_time(str(value)))
         for invalid in [None,'','unknown',float('nan'),float('inf')]:self.assertEqual(completion_time(invalid),0)
+
+    def test_exact_30_day_boundary_and_future_dates(self):
+        self.record(1,artist='At boundary');self.record(2,artist='Too old');self.record(3,artist='Future')
+        with self.store.history.connect() as db:
+            for number,date in [(1,'2026-11-07 12:00:00'),(2,'2026-11-07 11:59:59'),(3,'2026-12-08 12:00:00')]:db.execute('UPDATE downloads SET completed_at=? WHERE source_message_id=?',(date,number))
+        self.assertEqual([g['artist'] for g in self.view.view({})['groups']],['At boundary'])

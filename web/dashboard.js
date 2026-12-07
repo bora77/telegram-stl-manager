@@ -62,6 +62,7 @@ function renderRunActivity(queue){
   document.getElementById('review-summary').textContent=`Items needing review (${run.warnings?.length||0})`;
 }
 let resumableRunId=null,runRequestPending=false,queueDetailsShown=false;
+let historyRunWasActive=false;
 function revealQueue(){queueDetailsShown=true;document.getElementById('queue-details').hidden=false}
 async function corruptFileAction(runId,fileId,ignore,restart=false){
   if(runRequestPending)return;
@@ -104,6 +105,9 @@ async function refreshQueue(){
     const checkButton=document.getElementById('download-all');checkButton.querySelector('.button-label').textContent=availability.checking?'Scanning…':'Scan for new downloads';checkButton.classList.toggle('checking',!!availability.checking);checkButton.setAttribute('aria-busy',String(!!availability.checking));
     renderCheckingProgress(availability);
     if(queue.active||queue.can_resume)revealQueue();
+    if(historyRunWasActive&&!queue.active)window.dispatchEvent(new Event('download-history-changed'));
+    historyRunWasActive=!!queue.active;
+    if(!queue.active&&!queue.can_resume&&!availability.files&&queue.worker_state==='completed'&&!queue.run.warnings?.length)queueDetailsShown=false;
     document.getElementById('queue-details').hidden=availability.checking||!queueDetailsShown;
     document.getElementById('stop-downloads').hidden=false;
     document.getElementById('review-details').hidden=!(queue.run.warnings?.length);

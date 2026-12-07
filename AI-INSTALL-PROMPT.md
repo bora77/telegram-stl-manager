@@ -1,7 +1,11 @@
 # Prompt for an AI agent: install Telegram STL Manager
 
 MMF and Gumroad share a persistent upload queue. Waiting entries show their position
-and include preparation plus bot delivery when submitted with **Release through bot**
+and may prepare archives in one separate lane while the upload lane handles
+another release. Uploads and bot conversations stay sequential. A platform's
+existing download/preparation task must finish before its next preparation starts.
+Failures pause new uploads; an independent operation already running may finish.
+Workflows include preparation plus bot delivery when submitted with **Release through bot**
 or **Build and upload**. These actions can be queued while other work runs
 and can be removed. After failure or server restart, the user must resume waiting
 uploads manually and review partially sent attempts before separately re-uploading

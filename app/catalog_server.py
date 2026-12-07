@@ -4,6 +4,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import re
 import json
+import sqlite3
 import io
 from urllib.parse import unquote, urlsplit, parse_qs
 from app.subscription_store import SubscriptionStore
@@ -20,6 +21,8 @@ import os
 ROOT = Path(__file__).resolve().parent.parent
 STORE = SubscriptionStore(ROOT)
 PROFILES = ArtistProfiles(ROOT)
+from app.history_view import HistoryView
+HISTORY = HistoryView(STORE)
 from app.mmf_manager import MMFManager
 MMF = MMFManager(STORE)
 from app.gumroad_manager import GumroadManager
@@ -119,6 +122,15 @@ class Handler(SimpleHTTPRequestHandler):
             self.reply_json({'error':'Complete initial setup in Configuration first.','setup_required':True},403);return
         if path=='/api/setup':
             self.reply_json(SETUP.state());return
+        if path in ('/api/history','/api/history/image'):
+            try:
+                query=parse_qs(urlsplit(self.path).query)
+                if path=='/api/history':self.reply_json(HISTORY.view(query))
+                else:
+                    data,mime=HISTORY.image(query.get('id',[''])[0])
+                    self.send_response(200);self.send_header('Content-Type',mime);self.send_header('Content-Length',str(len(data)));self.end_headers();self.wfile.write(data)
+            except (OSError,ValueError,sqlite3.Error,DeliveryError) as error:self.reply_json({'error':str(error)},400)
+            return
         if path=='/api/processing':
             from app.processing import Processing
             try:self.reply_json(Processing(self.root).view(self.store.config()['download_directory']))

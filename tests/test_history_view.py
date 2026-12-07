@@ -1,0 +1,82 @@
+import json
+from pathlib import Path
+import sqlite3
+import tempfile
+import unittest
+from unittest.mock import patch
+from app.history_view import HistoryView,completion_time
+from app.file_delivery import DeliveryError
+from app.subscription_store import SubscriptionStore
+from tests.test_support import configure_source
+
+
+class HistoryTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup)
+        self.root=configure_source(Path(self.tmp.name));self.store=SubscriptionStore(self.root)
+        self.base=self.root/'downloads';self.base.mkdir()
+        self.store.atomic_write(self.store.config_path,{'revision':0,'download_directory':str(self.base)})
+        self.view=HistoryView(self.store)
+
+    def record(self,number=1,artist='Artist',month='2026-11',state='downloaded',origin='download',receipt=None):
+        directory=self.base/artist/(artist+' '+month)
+        with self.store.history.connect() as db:
+            db.execute('INSERT INTO downloads(source_chat_id,source_message_id,creator,topic_url,filename,release_month,state,bytes_total,original_destination,origin,storage_receipt) VALUES(?,?,?,?,?,?,?,?,?,?,?)',('1',number,artist,'fixture','models.zip',month,state,123,str(directory/'models.zip'),origin,json.dumps(receipt) if receipt else None))
+        return directory
+
+    def test_completed_history_survives_missing_storage_and_excludes_failed(self):
+        self.record();self.record(2,state='failed');self.record(3,artist='Other',origin='organizer')
+        with patch('app.history_view.mount_identity',side_effect=DeliveryError('offline')):
+            result=self.view.view({})
+        self.assertEqual(result['total'],2);self.assertFalse(result['storage_available'])
+        self.assertEqual([g['sources'] for g in result['groups']],[['Telegram'],['Organizer']])
+
+    def test_visible_collages_and_modal_image_are_read_only(self):
+        directory=self.record();directory.mkdir(parents=True)
+        picture=directory/'Artist - 2026-11 - Model.jpg';picture.write_bytes(b'\xff\xd8example')
+        result=self.view.view({});gallery=result['groups'][0]['collages'];self.assertEqual(len(gallery),1)
+        self.assertEqual(self.view.image(gallery[0]['id']),(picture.read_bytes(),'image/jpeg'))
+        before=self.store.history.path.read_bytes();self.view.view({});self.assertEqual(before,self.store.history.path.read_bytes())
+        picture.unlink();picture.symlink_to(self.root/'private.jpg')
+        with self.assertRaises(ValueError):self.view.image(gallery[0]['id'])
+
+    def test_renamed_storage_receipts_and_provider_records_share_month(self):
+        directory=self.base/'Artist'/'Artist 2026-11'
+        self.record(receipt={'outputs':[{'destination':str(directory/'renamed.7z'),'size':88}]})
+        provider=self.root/'data/mmf';provider.mkdir(exist_ok=True)
+        with sqlite3.connect(provider/'manager.sqlite3') as db:
+            db.execute('CREATE TABLE completed(key TEXT PRIMARY KEY,data TEXT)')
+            for index in range(2):
+                item={'creator':'Artist alias','creator_id':1,'object_id':2,'archive_id':3,'folder':'Artist','release_folder':'Artist 2026-11','release_month':'2026-11','filename':'supported.zip','size':20+index,'completed_at':index}
+                db.execute('INSERT INTO completed VALUES(?,?)',(str(index),json.dumps(item)))
+        result=self.view.view({});self.assertEqual(result['total'],1)
+        row=result['groups'][0];self.assertEqual(row['sources'],['MMF','Telegram']);self.assertEqual(row['bytes'],109);self.assertEqual(len(row['files']),2)
+
+    def test_pagination_filters_and_unknown_image_ids(self):
+        for i in range(25):self.record(i+1,artist=f'Artist {i:02}')
+        result=self.view.view({'page':['1']});self.assertEqual(len(result['groups']),5);self.assertEqual(result['pages'],2)
+        self.assertEqual(self.view.view({'q':['Artist 24'],'month':['2026-11']})['total'],1)
+        self.assertEqual(self.view.view({'source':['MMF']})['total'],0)
+        with self.assertRaises(ValueError):self.view.image('../secret')
+
+    def test_paths_outside_base_never_offer_images(self):
+        directory=self.record(receipt={'outputs':[{'destination':str(self.root/'private'/'outside.zip'),'size':12}]})
+        self.assertEqual(self.view.view({})['groups'][0]['collages'],[])
+
+    def test_latest_per_artist_is_download_time_not_release_month_or_artist_order(self):
+        self.record(1,artist='Alpha',month='2026-11')
+        self.record(2,artist='Alpha',month='2026-09')
+        self.record(3,artist='Zulu',month='2026-10')
+        with self.store.history.connect() as db:
+            for number,date in [(1,'2026-12-01 12:00:00'),(2,'2026-12-03 12:00:00'),(3,'2026-12-04 12:00:00')]:
+                db.execute('UPDATE downloads SET completed_at=? WHERE source_message_id=?',(date,number))
+        groups=self.view.view({})['groups']
+        self.assertEqual([(g['artist'],g['release']) for g in groups],[('Zulu','2026-10'),('Alpha','2026-09')])
+        self.assertGreater(groups[0]['completed_at'],groups[1]['completed_at'])
+        self.assertEqual(self.view.view({'month':['2026-11']})['total'],0)
+
+    def test_epochs_and_sqlite_dates_use_the_same_utc_order(self):
+        value=completion_time('2026-12-01 10:00:00')
+        self.assertEqual(value,completion_time('2026-12-01T10:00:00Z'))
+        self.assertEqual(value,completion_time(str(value)))
+        for invalid in [None,'','unknown',float('nan'),float('inf')]:self.assertEqual(completion_time(invalid),0)

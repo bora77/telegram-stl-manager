@@ -1,5 +1,11 @@
 {
   "files": [
+    "templates/history-panel.html",
+    "app/history_view.py",
+    "web/history-view.js",
+    "tests/test_history_view.py",
+    "tests/collage_return.cjs",
+    "tests/mmf_refresh.cjs",
     ".gitignore",
     "tools/distribution.json",
     "README.md",

@@ -22,7 +22,12 @@ compatibility payload used by already-installed versions.
 ## Windows guided test package
 
 MMF and Gumroad uploads share a persistent queue and run one at a time. Waiting
-release workflows include archive preparation and the chosen bot conversation;
+releases can prepare their archives in a separate, single preparation lane while
+another release uploads or completes its bot conversation. Only ready packages
+enter the upload lane. Preparation respects each platform's existing task lock.
+On failure, the current independent operation may finish; remaining uploads wait
+for manual resume.
+Release workflows include archive preparation and the chosen bot conversation;
 **Release through bot** and **Build and upload** can be queued while other work runs. Waiting
 uploads can be removed from their release panels. After a failure or server restart,
 review any partially sent release, then use **Resume upload queue** for waiting

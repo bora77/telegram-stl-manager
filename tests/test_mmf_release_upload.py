@@ -1,5 +1,6 @@
 import json
 import fcntl
+import threading
 from pathlib import Path
 import tempfile
 import unittest
@@ -138,6 +139,44 @@ class UploadTests(unittest.TestCase):
             with patch('app.mmf_release_upload.execute',side_effect=success):drain(self.manager,lock.fileno())
             self.assertEqual(calls,['mmf','gumroad'])
             self.assertEqual(attempts(other)[0]['state'],'complete')
+
+    def test_new_workflow_prepares_while_an_upload_is_running(self):
+        key='b'*64;prepared=threading.Event();events=[]
+        first=self.begin()
+        def package(owner,payload,**kwargs):
+            events.append('prepare-next')
+            save_plan(owner,{**self.plan,'id':'next','release_key':key,'number':0,'keys':['B']})
+            prepared.set();return {'preparation_id':'next'}
+        def upload(owner,row):
+            if row['id']==first['id']:
+                events.append('upload-first-start')
+                with patch('app.mmf_release_upload.subprocess.Popen') as launch:
+                    result=start(owner,{'workflow':{'release_key':key,'keys':['B']},'title':'Next','delivery':{'mode':'pad','destination':'-123'}})
+                    self.assertTrue(result['queued']);launch.assert_not_called()
+                self.assertTrue(prepared.wait(5),'Next archive must prepare before the current upload finishes')
+                events.append('upload-first-end')
+            else:
+                self.assertEqual(row['preparation_id'],'next');events.append('upload-next')
+            row['state']='complete';save(owner,row)
+        with worker_lock(self.manager).open('a') as lock:
+            fcntl.flock(lock,fcntl.LOCK_EX)
+            with patch.object(self.manager,'state',return_value={'items':[{'release_key':key,'key':'B','completed':True}]}),patch('app.mmf_release_prepare.start',side_effect=package),patch('app.mmf_release_upload.execute',side_effect=upload):
+                drain(self.manager,lock.fileno())
+        self.assertEqual(events,['upload-first-start','prepare-next','upload-first-end','upload-next'])
+        self.assertTrue(all(r['state']=='complete' for r in attempts(self.manager)))
+
+    def test_preparation_failure_finishes_current_upload_but_pauses_waiting_uploads(self):
+        key='c'*64;failed=threading.Event();first=self.begin();events=[]
+        def package(*args,**kwargs):failed.set();raise ValueError('Broken archive')
+        def upload(owner,row):
+            self.assertEqual(row['id'],first['id']);events.append('first')
+            with patch('app.mmf_release_upload.subprocess.Popen'):
+                start(owner,{'workflow':{'release_key':key,'keys':['C']},'title':'Next','delivery':{'mode':'pad','destination':'-123'}})
+            self.assertTrue(failed.wait(5));row['state']='complete';save(owner,row)
+        with worker_lock(self.manager).open('a') as lock:
+            fcntl.flock(lock,fcntl.LOCK_EX)
+            with patch.object(self.manager,'state',return_value={'items':[{'release_key':key,'key':'C','completed':True}]}),patch('app.mmf_release_prepare.start',side_effect=package),patch('app.mmf_release_upload.execute',side_effect=upload):drain(self.manager,lock.fileno())
+        self.assertEqual(events,['first']);self.assertEqual({r['state'] for r in attempts(self.manager)},{'complete','failed'})
 
 class BotCLI(FakeCLI):
     def __init__(self,confirm=True):super().__init__();self.confirm=confirm;self.completed=False;self.pad_messages=[];self.events=[]

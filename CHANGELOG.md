@@ -1,5 +1,13 @@
 # Version history
 
+## 0.2.23
+
+- Show download history beneath each queue, with the most recently downloaded release per artist, newest completion first, and saved collage previews.
+- Prepare queued release archives while another release uploads or completes its bot conversation. Uploads and bot conversations remain sequential.
+- Return from a successful collage save to the originating queue and release, restoring pagination and expanding the release.
+- Keep newer queue progress from being overwritten by delayed responses, and refresh after release actions reliably.
+- Warn before leaving the collage editor during an unfinished save.
+
 ## 0.2.22
 
 - Add an optional processing worker (Beta) for another computer, with Windows installation, a tray icon, job status and automatic idle code updates. Processing on this machine remains the default.

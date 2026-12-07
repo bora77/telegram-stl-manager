@@ -523,6 +523,13 @@ Tag assignments stay local.
 
 ## Preparing and publishing releases
 
+**Download history**, beneath each queue, shows that platform's most recently
+downloaded release per artist, sorted by download completion time, newest first.
+Telegram history also includes organizer-recorded
+archives. Filter by artist or month, and click a saved collage thumbnail for a larger preview with
+previous/next controls. History remains recorded when files move or storage is
+offline; images are shown only when their saved release folder is accessible.
+
 MMF and Gumroad share this workflow:
 
 1. **Download the release.** Originals are saved and archive images are extracted.
@@ -812,6 +819,13 @@ images and download history. Changed sources or cleanup errors are retained for
 review. Manual confirmation starts cleanup in the background; the queue shows
 the current file, bytes checked, speed and removal count, even when finished
 releases are filtered out.
+
+Queued release workflows use one preparation lane alongside one upload lane.
+While a release uploads or completes its bot conversation, the next archive can
+be prepared. Ready packages wait for their upload turn; bot conversations never
+overlap. A platform's preparation still waits for its own download/preparation
+task. A failure pauses new uploads after the current upload finishes; an archive
+already being prepared may finish and remain queued for manual resume.
 
 If something fails:
 

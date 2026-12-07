@@ -6,6 +6,12 @@ Use this package on Linux or macOS. Docker builds the application and its depend
 Python, Go, SQLite and 7-Zip do not need separate host installations. The first build
 requires internet access, at least 4 GB available to Docker, and room for staged downloads.
 
+Release queues can prepare the next archive while another release uploads or
+completes its bot conversation. There is one preparation lane and one serialized
+upload lane; no additional service or setup is needed. Leave space for prepared
+packages waiting to upload. After an error or restart, review the affected release
+and resume the waiting queue manually.
+
 ## Launchers
 
 | Action | Linux | macOS |

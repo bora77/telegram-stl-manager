@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import time
+import threading
 import uuid
 from app.file_delivery import digest, release_lock
 from app.telegram_cli import TelegramCLI, CLIError, require_release_collage,require_release_collages
@@ -113,7 +114,8 @@ def status(manager):
             row['can_finish']=row['state'] in ('failed','interrupted') and completion_ready(row)
             if row['state']=='queued':
                 row['queue_position']=positions[row['id']]
-                row['message']=f"Queued · position {row['queue_position']}" if active else 'Upload queue paused. Resume when ready.'
+                stage='Ready for upload' if row.get('preparation_id') else 'Waiting to prepare'
+                row['message']=f"{stage} · position {row['queue_position']}" if active else 'Upload queue paused. Resume when ready.'
         return {'active':active,'attempts':rows}
 
 
@@ -277,17 +279,17 @@ def launch(manager,row,lock):
     finally:os.close(log)
 
 
-def drain(manager,lock_fd):
-    while True:
+def prepare_lane(manager,stop,failed):
+    """One preparation lane can run alongside the single Telegram lane."""
+    while not stop.is_set():
         with queue_lock(manager).open('a') as gate:
             fcntl.flock(gate,fcntl.LOCK_EX)
-            waiting=pending(manager)
-            if not waiting:
-                # Release ownership under the enqueue gate: no lost wakeup.
-                fcntl.flock(lock_fd,fcntl.LOCK_UN)
-                return
-            owner,row=waiting[0]
-            row.update(state='preparing',message='Preparing upload.');save(owner,row)
+            waiting=[(m,r) for m,r in pending(manager) if r.get('workflow') and not r.get('preparation_id')]
+            if waiting:
+                owner,row=waiting[0]
+                row.update(state='preparing',message='Preparing archive before upload.');save(owner,row)
+        if not waiting:
+            stop.wait(.2);continue
         try:
             if row.get('workflow') and not row.get('preparation_id'):
                 from app import mmf_release_prepare as prepare
@@ -299,14 +301,58 @@ def drain(manager,lock_fd):
                     with queue_lock(manager).open('a') as gate:
                         fcntl.flock(gate,fcntl.LOCK_EX)
                         row.update(state='queued',message='Waiting for the current preparation or download.');save(owner,row)
-                    time.sleep(1)
+                    stop.wait(1)
                     continue
-                row['preparation_id']=result['preparation_id'];save(owner,row)
-            execute(owner,row)
+                row['preparation_id']=result['preparation_id']
+            with queue_lock(manager).open('a') as gate:
+                fcntl.flock(gate,fcntl.LOCK_EX)
+                row.update(state='queued',message='Archive ready · waiting for upload.');save(owner,row)
         except Exception as error:
-            row.update(state='failed',message=str(error)+' Upload queue paused; review this attempt before retrying.')
-            save(owner,row)
+            with queue_lock(manager).open('a') as gate:
+                fcntl.flock(gate,fcntl.LOCK_EX)
+                row.update(state='failed',message=str(error)+' Upload queue paused; review this attempt before retrying.')
+                save(owner,row);failed.set();stop.set()
             return
+
+
+def drain(manager,lock_fd):
+    stop=threading.Event();failed=threading.Event()
+    def launch_preparer():
+        thread=threading.Thread(target=prepare_lane,args=(manager,stop,failed),name='release-preparation')
+        thread.start();return thread
+    thread=launch_preparer()
+    try:
+        while not failed.is_set():
+            if not thread.is_alive() and not stop.is_set():raise RuntimeError('Release preparation worker stopped unexpectedly; saved queue retained.')
+            row=None
+            with queue_lock(manager).open('a') as gate:
+                fcntl.flock(gate,fcntl.LOCK_EX)
+                waiting=pending(manager)
+                ready=[pair for pair in waiting if not pair[1].get('workflow') or pair[1].get('preparation_id')]
+                preparing=any(r['state']=='preparing' and r.get('workflow') and not r.get('preparation_id') for m in managers(manager) for r in attempts(m))
+                if failed.is_set():break
+                if ready:
+                    owner,row=ready[0]
+                    row.update(state='preparing',message='Preparing upload.');save(owner,row)
+                elif not waiting and not preparing:stop.set()
+            if stop.is_set():
+                thread.join()
+                with queue_lock(manager).open('a') as gate:
+                    fcntl.flock(gate,fcntl.LOCK_EX)
+                    if failed.is_set():return
+                    if pending(manager):
+                        stop.clear();thread=launch_preparer();continue
+                    # Hand off ownership under the enqueue gate: arrivals either
+                    # join this run or launch the next one, never get stranded.
+                    fcntl.flock(lock_fd,fcntl.LOCK_UN);return
+            if row is None:
+                stop.wait(.2);continue
+            try:execute(owner,row)
+            except Exception as error:
+                row.update(state='failed',message=str(error)+' Upload queue paused; review this attempt before retrying.')
+                save(owner,row);stop.set();return
+    finally:
+        stop.set();thread.join()
 
 
 def execute(manager,row,client=None):

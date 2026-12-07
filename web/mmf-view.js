@@ -10,9 +10,11 @@ async function refreshCreators(){
 }
 window.addEventListener('hashchange',refreshCreators);
 const expandedReleases=new Set();let queueSignature='';
+const queueReturn=new URLSearchParams(location.search);let returnRelease=queueReturn.get('release');
 function showMMFView(){
  const artists=location.hash==='#artists';
  $('availability').hidden=artists;$('subscriptions').hidden=!artists;$('mmf-download-controls').hidden=artists;$('mmf-releases').hidden=artists;
+ $('download-history').hidden=artists;
  for(const [id,active] of [['mmf-artists-tab',artists],['mmf-tab',!artists]]){const link=$(id);if(active)link.setAttribute('aria-current','page');else link.removeAttribute('aria-current')}
  document.title='Telegram STL manager · MMF '+(artists?'Artists':'Queue');
 }
@@ -125,7 +127,7 @@ function confirmReleasedModal(pack){
  const actions=document.createElement('div');actions.className='actions';const cancel=text('button','Cancel');cancel.className='secondary';const confirm=text('button','Confirm published');actions.append(cancel,confirm);dialog.append(actions);document.body.append(dialog);
  let pending=false;cancel.onclick=()=>dialog.close();dialog.onclose=()=>dialog.remove();
  dialog.onclick=e=>{if(e.target===dialog){const r=dialog.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)dialog.close()}};
- confirm.onclick=async()=>{if(pending)return;pending=true;confirm.disabled=true;confirm.textContent='Saving confirmation…';cancel.textContent='Close';error.hidden=true;const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),20000);try{await request('released',{preparation_id:pack.id,attempt_id:pack.upload.id,confirmed:true},{signal:controller.signal});dialog.close();await refresh();}catch(e){error.textContent=e.name==='AbortError'?'The server did not respond in time. Your confirmation may already be saved. Close this dialog and refresh the release status before retrying.':e.message;error.hidden=false;}finally{clearTimeout(timer);pending=false;confirm.disabled=false;confirm.textContent='Confirm published';}};
+ confirm.onclick=async()=>{if(pending)return;pending=true;confirm.disabled=true;confirm.textContent='Saving confirmation…';cancel.textContent='Close';error.hidden=true;const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),20000);try{await request('released',{preparation_id:pack.id,attempt_id:pack.upload.id,confirmed:true},{signal:controller.signal});dialog.close();await refresh(false,true);}catch(e){error.textContent=e.name==='AbortError'?'The server did not respond in time. Your confirmation may already be saved. Close this dialog and refresh the release status before retrying.':e.message;error.hidden=false;}finally{clearTimeout(timer);pending=false;confirm.disabled=false;confirm.textContent='Confirm published';}};
  dialog.showModal();cancel.focus();
 }
 function releaseModal(group,pack=null){
@@ -151,7 +153,7 @@ function releaseModal(group,pack=null){
  const actions=document.createElement('div');actions.className='actions';const cancel=text('button','Cancel');cancel.type='button';cancel.className='secondary';cancel.onclick=()=>dialog.close();const submit=text('button','Continue');submit.type='submit';actions.append(cancel,submit);form.append(actions);dialog.append(form);document.body.append(dialog);
  const update=()=>{botFields.hidden=mode.value!=='bot';custom.hidden=profile.value!=='custom';const blocked=mode.value!=='finished'&&(!pack&&(!data.collages?.[group.key]?.valid||group.recorded!==group.items.length));submit.disabled=blocked;explanation.textContent=blocked?'Download all release files and save a collage before uploading. You can still mark an externally published release as finished.':mode.value==='finished'?'Records these file versions as finished. New or updated files reopen the release. Files are retained.':mode.value==='bot'?'Uploads to Your Telegram Release Channel first, then forwards the collage and archives anonymously to the bot. Reuses an existing verified channel upload. Runs the bot conversation and marks the release finished only after confirmation.':'Builds the archive if needed, then uploads the collage and archives to Your Telegram Release Channel. Publication is confirmed separately.';submit.textContent=mode.value==='finished'?'Mark as finished':mode.value==='bot'?'Release through bot':'Build and upload';};mode.onchange=profile.onchange=update;update();
  let pending=false;dialog.oncancel=e=>{if(pending)e.preventDefault()};dialog.onclick=e=>{if(e.target===dialog&&!pending){const r=dialog.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)dialog.close()}};dialog.onclose=()=>dialog.remove();
- form.onsubmit=async e=>{e.preventDefault();if(pending||submit.disabled)return;pending=true;submit.disabled=cancel.disabled=true;error.textContent='';try{await request('release',{release_key:group.key,preparation_id:pack?.id,keys:[...new Set(group.items.map(i=>i.key))].sort(),mode:mode.value,confirmed:mode.value==='finished',bot:bot.value,creator:creator.value,profile:profile.value,before:before.value,after:after.value,success:success.value});dialog.close();expandedReleases.add(group.key);await refresh();}catch(e){error.textContent=e.message;}finally{pending=false;cancel.disabled=false;update();}};
+ form.onsubmit=async e=>{e.preventDefault();if(pending||submit.disabled)return;pending=true;submit.disabled=cancel.disabled=true;error.textContent='';try{await request('release',{release_key:group.key,preparation_id:pack?.id,keys:[...new Set(group.items.map(i=>i.key))].sort(),mode:mode.value,confirmed:mode.value==='finished',bot:bot.value,creator:creator.value,profile:profile.value,before:before.value,after:after.value,success:success.value});dialog.close();expandedReleases.add(group.key);await refresh(false,true);}catch(e){error.textContent=e.message;}finally{pending=false;cancel.disabled=false;update();}};
  dialog.showModal();
 }
 function cleanupPanel(pack){
@@ -162,13 +164,20 @@ function cleanupPanel(pack){
  body.append(text('p',job.current_file||'Waiting to start'),text('small',`${sizeLabel(job.bytes||0)} / ${sizeLabel(job.total||0)} checked · ${(job.speed_mbps||0).toFixed(1)} MB/s`),text('p',`${job.checked_files||0} / ${job.total_files||0} files checked · ${job.removed_files||0} / ${job.source_files||0} sources removed`));panel.append(body);return panel;
 }
 function queue(){
- const groups=releaseGroups(),rows=groups.filter(g=>$('filter').value==='all'||($('filter').value==='done'?data.release_lifecycle?.[g.key]?.finished:!data.release_lifecycle?.[g.key]?.finished));
+ const groups=releaseGroups();let scrollToRelease=null;
+ if(returnRelease&&groups.some(g=>g.key===returnRelease)){
+  const filter=queueReturn.get('filter');if(['all','done','pending'].includes(filter))$('filter').value=filter;
+  const finished=!!data.release_lifecycle?.[returnRelease]?.finished;
+  if(($('filter').value==='done'&&!finished)||($('filter').value!=='all'&&$('filter').value!=='done'&&finished))$('filter').value='all';
+ }
+ const rows=groups.filter(g=>$('filter').value==='all'||($('filter').value==='done'?data.release_lifecycle?.[g.key]?.finished:!data.release_lifecycle?.[g.key]?.finished));
+ if(returnRelease){const index=rows.findIndex(g=>g.key===returnRelease);if(index>=0){page=Math.floor(index/20);expandedReleases.add(returnRelease);scrollToRelease=returnRelease;returnRelease=null;}}
  page=Math.min(page,Math.max(0,Math.ceil(rows.length/20)-1));
  refreshVisibleFiles(rows.slice(page*20,page*20+20).filter(g=>!data.release_lifecycle?.[g.key]?.finished).map(g=>g.key));
  const signature=JSON.stringify([data.existing_releases,data.managed_releases,data.items,data.preparations,data.collages,data.release_lifecycle,data.active,data.job?.action,data.job?.release_key,data.job?.phase,data.job?.bytes,data.job?.expected,data.job?.image_count,data.job?.image_total,data.job?.cleaner_file,data.job?.cleaner_done,$('filter').value,page]);if(signature===queueSignature)return;queueSignature=signature;$('queue').replaceChildren();
  for(const prep of Object.values(data.preparations||{}))for(const pack of prep.packages||[])if(['queued','running','pending'].includes(pack.source_cleanup?.state))$('queue').append(cleanupPanel(pack));
  for(const group of rows.slice(page*20,page*20+20)){
-  const details=document.createElement('details');details.className='release-row'+(group.items.some(i=>i.missing_files?.length)?' missing-files':'');details.open=expandedReleases.has(group.key);details.ontoggle=()=>{if(!details.isConnected)return;if(details.open)expandedReleases.add(group.key);else expandedReleases.delete(group.key)};
+  const details=document.createElement('details');details.id='release-'+group.key;details.style.scrollMarginTop='16px';details.className='release-row'+(group.items.some(i=>i.missing_files?.length)?' missing-files':'');details.open=expandedReleases.has(group.key);details.ontoggle=()=>{if(!details.isConnected)return;if(details.open)expandedReleases.add(group.key);else expandedReleases.delete(group.key)};
   const summary=document.createElement('summary'),heading=document.createElement('span');heading.className='release-heading';const creatorLabel=text('small',group.creator);creatorLabel.prepend(ArtistProfiles.badge(group.creator,{compact:true}));heading.append(text('strong',group.name),creatorLabel);
   const info=document.createElement('span');info.className='release-info';info.append(text('span',`${group.items.length} ${group.items.length===1?'file':'files'} · ${sizeLabel(group.size)}`));
   const first=group.items[0];const folderLabel=text('small',(first.release_folder||group.name)+(first.release_month_basis==='created_at'?' · from MMF creation date':first.release_month_basis==='delivery_at'?' · from MMF delivery date':first.release_month_basis==='published_at'?' · from publication date':''));folderLabel.title=folderLabel.textContent;info.append(folderLabel);
@@ -187,7 +196,7 @@ function queue(){
    button.title='Choose channel delivery, a bot conversation, or mark this release as finished.';
    const collageButton=text('button',collage?.pending?'Checking saved images…':collage?.exists?'Edit collage':'Create collage');collageButton.className='secondary';collageButton.disabled=!collage?.ready||collage?.pending;
    collageButton.title=collage?.ready?'Open this release in the collage editor.':'The release_images folder must contain images. Download and extract release images first.';
-   collageButton.onclick=()=>{location.href='/collages?'+new URLSearchParams({folder:collage.folder,month:collage.release,...(collage.scope?{batch:collage.scope.id,provider:collage.scope.provider}:{}),...(!collage.exists?{autofill:'1'}:{})})};
+   collageButton.onclick=()=>{location.href='/collages?'+new URLSearchParams({folder:collage.folder,month:collage.release,return_queue:'mmf',return_release:group.key,return_filter:$('filter').value,...(collage.scope?{batch:collage.scope.id,provider:collage.scope.provider}:{}),...(!collage.exists?{autofill:'1'}:{})})};
    if(collage?.scope){actions.append(text('small',`${collage.scope.number?'Addendum '+collage.scope.number:'First package'} · ${collage.scope.keys.length} new or updated files · Select images for this batch only.`));}
    const jobHere=data.active&&data.job?.release_key===group.key;
    const preparing=jobHere&&data.job?.action==='prepare_images',packaging=jobHere&&data.job?.action==='package';
@@ -247,6 +256,7 @@ function queue(){
 $('queue').append(details)
  }
  $('page').textContent=rows.length?`${page+1} / ${Math.ceil(rows.length/20)} · ${rows.length} releases`:'No releases to show';$('previous').disabled=page===0;$('next').disabled=(page+1)*20>=rows.length;
+ if(scrollToRelease)requestAnimationFrame(()=>document.getElementById('release-'+scrollToRelease)?.scrollIntoView({block:'start'}));
 }
 function render(reset=false){$('connection').hidden=data.connected;$('sub-count').textContent=`${data.settings.subscriptions.length} subscribed · ${data.creators.length} artists`;
  $('folders').replaceChildren(...data.folders.map(f=>new Option(f,f)));if(reset||!draft.length&&!dirty){draft=structuredClone(data.settings.subscriptions);artists()}
@@ -274,12 +284,25 @@ function render(reset=false){$('connection').hidden=data.connected;$('sub-count'
 
  const job=data.job;$('job').hidden=!job.phase;$('job-message').textContent=job.message||'';$('job-message').classList.toggle('error',['error','interrupted'].includes(job.phase));$('progress').hidden=!data.active;if(job.expected>0)$('progress').value=Math.min(100,100*(job.bytes||0)/job.expected);else if(job.total>0)$('progress').value=Math.min(100,100*(job.done||0)/job.total);else $('progress').removeAttribute('value');$('metrics').textContent=[job.phase==='converting_meshes'?`Meshes ${job.mesh_done||0} / ${job.mesh_total||0} · ${job.mesh_seconds||0}s on current file`:job.phase==='cleaning_stls'?`Cleaning STL ${job.cleaner_index||0} of ${job.cleaner_total||0}`:job.phase==='processing_pdfs'?'Processing PDF footer stamps':job.phase==='processing_metadata'?`Removing timestamps · ${job.file_index||0} of ${job.file_total||0} files`:job.phase,job.phase==='cleaning_stls'?`${job.cleaner_done||0} completed · ${job.cleaner_seconds||0}s on current file`:'',job.image_total!=null?`${job.image_count||0} / ${job.image_total} images`:'',data.active&&job.expected&&job.progress_unit!=='files'?((job.progress_unit==='percent'||['unpacking','repacking','verifying_archive'].includes(job.phase))?`${job.bytes||0}%`:`${((job.bytes||0)/1e6).toFixed(1)} / ${(job.expected/1e6).toFixed(1)} MB`):'',data.active&&job.speed_mbps?`${job.speed_mbps} MB/s`:''].filter(Boolean).join(' · ');$('errors').replaceChildren(...(job.errors||[]).map(e=>{const p=text('p',`${e.creator} · ${e.release}: ${e.error}`);p.className='error';return p}));for(const warning of job.warnings||[])$('errors').append(text('p','Warning: '+warning));queue();
 }
-async function refresh(reset=false){if(inFlight)return;inFlight=true;try{const oldActive=data?.active;const oldCreators=JSON.stringify(data?.creators);data=await request('');render(reset||oldActive!==data.active&&!dirty);if(oldCreators!==JSON.stringify(data.creators))artists()}catch(e){notice(e.message,true)}finally{inFlight=false}}
+let stateRequest=0,progressApplied=0;
+async function refresh(reset=false,afterAction=false){
+ if(inFlight){if(afterAction){await inFlight;return refresh(reset,true)}return inFlight}
+ const sequence=++stateRequest;
+ const task=(async()=>{try{
+  const next=await request(''),oldActive=data?.active,oldCreators=JSON.stringify(data?.creators);
+  // A slow full-state response must not restore an older upload/button state.
+  if(data&&progressApplied>sequence)for(const key of ['job','active','preparations'])next[key]=data[key];
+  progressApplied=Math.max(progressApplied,sequence);
+  data=next;render(reset||oldActive!==data.active&&!dirty);if(oldCreators!==JSON.stringify(data.creators))artists();
+  if(oldActive&&!data.active)window.dispatchEvent(new Event('download-history-changed'));
+ }catch(e){notice(e.message,true)}})();
+ inFlight=task;try{await task}finally{if(inFlight===task)inFlight=false}
+}
 let fileStatusPending=false,lastFileStatus=0,lastVisibleFiles='';
 async function refreshVisibleFiles(keys){const signature=JSON.stringify(keys);if(!keys.length||fileStatusPending||(signature===lastVisibleFiles&&Date.now()-lastFileStatus<10000))return;fileStatusPending=true;lastFileStatus=Date.now();lastVisibleFiles=signature;try{await request('file-status',{release_keys:keys})}catch{}finally{fileStatusPending=false}}
 let progressInFlight=false;
-async function refreshProgress(){if(!data||progressInFlight)return;progressInFlight=true;try{const update=await request('progress',undefined,{signal:AbortSignal.timeout(5000)});Object.assign(data,update);render(false);}catch(e){/* Full refresh reports connection errors; keep the last known progress. */}finally{progressInFlight=false}}
-async function act(action,payload={}){try{notice('Working…');await request(action,payload);notice(action==='save'?'Subscriptions saved.':'');if(action==='save'){dirty=false}await refresh(action==='save'||action==='login')}catch(e){notice(e.message,true)}}
+async function refreshProgress(){if(!data||progressInFlight)return;progressInFlight=true;const sequence=++stateRequest;try{const update=await request('progress',undefined,{signal:AbortSignal.timeout(5000)});if(sequence>=progressApplied){const wasActive=data.active;progressApplied=sequence;Object.assign(data,update);render(false);if(wasActive&&!data.active)window.dispatchEvent(new Event('download-history-changed'));}}catch(e){/* Full refresh reports connection errors; keep the last known progress. */}finally{progressInFlight=false}}
+async function act(action,payload={}){try{notice('Working…');await request(action,payload);notice(action==='save'?'Subscriptions saved.':'');if(action==='save'){dirty=false}await refresh(action==='save'||action==='login',true)}catch(e){notice(e.message,true)}}
 $('save').onclick=()=>act('save',{revision:data.settings.revision,subscriptions:draft});for(const action of ['check','download','resume','stop'])$(action).onclick=()=>act(action);
  $('check-older').onclick=()=>act('check',{check_scope:'older'});
 $('search').oninput=()=>{artistPage=0;artists()};$('subscription-filter').onchange=()=>{artistPage=0;artists()};$('artists-previous').onclick=()=>{artistPage--;artists()};$('artists-next').onclick=()=>{artistPage++;artists()};$('filter').onchange=()=>{page=0;queue()};$('previous').onclick=()=>{page--;queue()};$('next').onclick=()=>{page++;queue()};refresh(true).then(refreshCreators);let lastRefresh=0;setInterval(()=>{const now=Date.now();if(now-lastRefresh>=(data?.active?10000:3000)){lastRefresh=now;refresh()}refreshProgress()},500);

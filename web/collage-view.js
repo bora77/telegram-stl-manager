@@ -2,9 +2,23 @@
 const el=id=>document.getElementById(id);
 const activeExport=job=>['queued','rendering','saving'].includes(job.state);
 let folders=[],context=null,pickerVersion=0,opening=false,draggedImage=null;
+window.addEventListener('beforeunload',event=>{
+ if(context&&!context.returningToQueue&&(context.exportPending||context.exports.some(activeExport))){event.preventDefault();event.returnValue='';}
+});
 const pendingDrafts=new Set();
 const make=(tag,text='',className='')=>{const n=document.createElement(tag);n.textContent=text;if(className)n.className=className;return n};
 const signature=draft=>JSON.stringify(draft);
+const collageOrigin=new URLSearchParams(location.search);
+function collageReturnParameters(folder,month){
+ const provider=collageOrigin.get('return_queue'),release=collageOrigin.get('return_release');
+ if(!['mmf','gumroad'].includes(provider)||!/^[a-f0-9]{64}$/.test(release||'')||folder!==collageOrigin.get('folder')||month!==collageOrigin.get('month'))return {};
+ return {return_queue:provider,return_release:release,return_filter:collageOrigin.get('return_filter')||'pending'};
+}
+function returnToQueue(c,snapshot){
+ if(context!==c||signature(c.draft)!==snapshot)return;
+ const target=collageReturnParameters(c.release.folder,c.release.month);
+ if(target.return_queue){c.returningToQueue=true;location.assign('/'+target.return_queue+'?'+new URLSearchParams({release:target.return_release,filter:target.return_filter}));}
+}
 function error(message=''){el('page-error').textContent=message;el('page-error').hidden=!message}
 async function api(path,data){const r=await fetch(path,{cache:'no-store',...(data===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})});const b=await r.json();if(!r.ok)throw Error(b.error||'Request failed.');return b}
 function cardKind(card){return card.kind||card.draft?.card_kind||(Object.keys(card.draft?.labels||{}).length>1||card.name.toLowerCase().includes('overview')?'overview':'model')}
@@ -172,6 +186,7 @@ async function pollExports(c){
    for(const job of updated){const index=c.exports.findIndex(e=>e.id===job.id);if(index>=0)c.exports[index]=job}
   }
   if(context===c)renderExports();
+  if(c.returnSave&&c.exports.some(job=>job.id===c.returnSave.id&&job.state==='completed')){const saved=c.returnSave;c.returnSave=null;returnToQueue(c,saved.snapshot);}
  }
  catch(e){if(context===c)error(e.message)}
  if(context===c&&c.exports.some(activeExport))setTimeout(()=>pollExports(c),1000);
@@ -181,7 +196,7 @@ async function saveCollage(retry){
  const c=context;if(!c||c.exportPending||c.autoBusy)return;const selected=c.preview;
  if(!retry&&(!selected||selected.signature!==signature(c.draft)))return;
  c.exportPending=true;renderExports();error();
- try{const job=await api('/api/collages/export',retry?{retry_id:retry}:{preview_id:selected.id});c.exports=[job,...c.exports.filter(j=>j.id!==job.id)];if(context===c){renderExports();pollExports(c)}}
+ try{const snapshot=signature(c.draft),job=await api('/api/collages/export',retry?{retry_id:retry}:{preview_id:selected.id});c.returnSave={id:job.id,snapshot};c.exports=[job,...c.exports.filter(j=>j.id!==job.id)];if(context===c){renderExports();if(job.state==='completed')returnToQueue(c,snapshot);else pollExports(c)}}
  catch(e){if(context===c)error(e.message)}finally{c.exportPending=false;if(context===c)renderExports()}
 }
 async function saveCollageSet(){
@@ -206,6 +221,7 @@ async function saveCollageSet(){
   }
   await api('/api/collages/set',{release_id:c.release.id,export_ids:ids});
   if(context===c)el('auto-status').textContent=`${ids.length} collages saved and selected for release upload. Archives will follow them.`+(signature(c.draft)!==snapshot?' Newer edits have not been saved.':'');
+  returnToQueue(c,snapshot);
  }catch(e){if(context===c)error(e.message)}finally{c.exportPending=false;if(context===c)renderExports()}
 }
 el('folder-search').oninput=filterFolders;el('folder').onchange=loadMonths;el('month').onchange=()=>{clearWorkspace();el('open-release').disabled=!el('month').value};
@@ -227,7 +243,7 @@ el('open-release').onclick=async()=>{
   const artist=folder.replace(/^[-! ]+/,'').trim()||folder,date=month.match(/(?:^|[^0-9])(20[0-9]{2}-(?:0[1-9]|1[0-2]))(?:$|[^0-9])/);
   const label=date?date[1]:month.toLowerCase().startsWith(artist.toLowerCase()+' ')?month.slice(artist.length).replace(/^[ _-]+/,''):month;
   const filename=result.filename||artist+' - '+label+'.jpg';
-  history.replaceState(null,'','/collages?'+new URLSearchParams({folder,month,...batchScope,...(selectedArchive?{archive:selectedArchive}:{})}));
+  history.replaceState(null,'','/collages?'+new URLSearchParams({folder,month,...batchScope,...collageReturnParameters(folder,month),...(selectedArchive?{archive:selectedArchive}:{})}));
   el('workspace').hidden=false;el('empty-state').hidden=true;el('preview-details').hidden=true;el('destination').textContent=`${folder}/${month}/${filename} · Replaces the previous collage, keeping a local backup`;el('picker-status').textContent=`${folder} · ${month} · ${c.images.length} images`;
   listWarnings('scan-warnings',result.warnings);renderGallery();renderExports();changed();pollExports(c);
   if(autoRequested){if(!c.draft.images.some(Boolean))await autoFill(false);else el('auto-status').textContent='Existing draft kept. Use Auto-fill to replace its selection.';}

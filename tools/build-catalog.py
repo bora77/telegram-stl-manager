@@ -112,6 +112,9 @@ def write_page(name, content):
     temporary.replace(pages / name)
 
 
+def history_panel(source):
+    return (root/'templates/history-panel.html').read_text().replace('__HISTORY_SOURCE__',source).replace('__HISTORY_VIEW__',(root/'web/history-view.js').read_text())
+
 def gumroad_page():
     template=(root/'templates/mmf.html').read_text()
     template=re.sub(r'<button[^>]*data-auto-download="mmf".*?</button>','',template)
@@ -122,7 +125,7 @@ def gumroad_page():
         return (value.replace('MyMiniFactory · Shared with me, Tribes and Frontiers','Gumroad · Purchased library')
                 .replace('https://www.myminifactory.com/library','https://gumroad.com/library')
                 .replace('MyMiniFactory','Gumroad').replace('MMF','Gumroad').replace('mmf','gumroad'))
-    return adapt(template).replace('__APP_LAYOUT__',app_layout('gumroad')).replace('__Gumroad_VIEW__',adapt(view))
+    return adapt(template).replace('__APP_LAYOUT__',app_layout('gumroad')).replace('__Gumroad_VIEW__',adapt(view)).replace('__HISTORY_PANEL__',history_panel('GUMROAD'))
 
 
 pages = {
@@ -130,12 +133,12 @@ pages = {
     'catalog.html': template.replace("__DATA__", json.dumps(catalog, ensure_ascii=False).replace("<", "\\u003c"))
         .replace("__FOLDERS__", json.dumps(inventory, ensure_ascii=False).replace("<", "\\u003c"))
         .replace("__RULES__", (root / "web/selection-rules.js").read_text())
-        .replace("__QUEUE__", (root / "templates/queue-panel.html").read_text())
+        .replace("__QUEUE__", (root / "templates/queue-panel.html").read_text().replace('__HISTORY_PANEL__',history_panel('Telegram')))
         .replace("__DASHBOARD__", (root / "web/dashboard.js").read_text())
         .replace("__CREATORVIEW__", (root / "web/creator-view.js").read_text())
         .replace("__TABS__", (root / "web/tabs.js").read_text())
         .replace("__APP_LAYOUT__", app_layout('queue')),
-    'mmf.html': (root / 'templates/mmf.html').read_text().replace('__APP_LAYOUT__', app_layout('mmf')).replace('__MMF_VIEW__', (root / 'web/mmf-view.js').read_text()),
+    'mmf.html': (root / 'templates/mmf.html').read_text().replace('__APP_LAYOUT__', app_layout('mmf')).replace('__MMF_VIEW__', (root / 'web/mmf-view.js').read_text()).replace('__HISTORY_PANEL__',history_panel('MMF')),
     'configuration.html': (root / 'templates/configuration.html').read_text().replace('__APP_LAYOUT__', app_layout('config')),
     'whats-new.html': (root / 'templates/whats-new.html').read_text().replace('__APP_LAYOUT__', app_layout('news')).replace('__UPCOMING_FEATURES__', upcoming).replace('__VERSION_HISTORY__', ''.join(history)),
     'organizer.html': (root / 'templates/organizer.html').read_text().replace('__APP_LAYOUT__', app_layout('organize')).replace('__RULES__', (root / 'web/selection-rules.js').read_text()),

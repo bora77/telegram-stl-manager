@@ -132,6 +132,7 @@ class OrganizerApplyTests(unittest.TestCase):
                 store,folder,job_id,first,full,image,source,client=self.repair_fixture(Path(temporary),missing=missing)
                 options=Organizer(store).status()['application']['repair_files']
                 self.assertEqual(len(options),1);self.assertEqual(options[0]['bytes_total'],len(full))
+                self.assertTrue(options[0]['release_folder'])
                 with patch('app.organizer_repair.TelegramCLI',return_value=client):
                     with patch('app.organizer_apply.Popen'):start_application(store,{'job_id':job_id},resume=True)
                     ApplyWorker(store,job_id).execute();self.assertEqual(client.calls,0) # Ordinary Retry never downloads.

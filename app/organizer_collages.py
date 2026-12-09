@@ -9,6 +9,7 @@ import uuid
 from app.collages import CollageStore,collage_filename,collage_title
 from app.collage_auto import execute as suggest
 from app.file_delivery import deliver,release_lock,digest
+from app.no_release import release_is_empty,MESSAGE as NO_RELEASE_MESSAGE
 
 class MissingCollageStore(CollageStore):
     def deliver_export(self,output,release,job,progress,phase):
@@ -35,6 +36,7 @@ def coverage(plan, months=None):
         months={r.get('release_directory') or r.get('month') for r in records if r.get('month')}
     result=plan.setdefault('collage_coverage',{})
     for month in months:
+        if release_is_empty(plan,month):result[month]={'state':'not_applicable','count':0};continue
         try:
             directory=base/month
             if directory.is_symlink():raise ValueError('Symbolic link')
@@ -59,6 +61,7 @@ def create_missing(worker,month):
     if Path(worker.store.config()['download_directory']).resolve()!=base.resolve():raise ValueError('Storage folder changed; collage creation deferred.')
     directory=base/folder/month
     results=worker.job.setdefault('collage_results',{});entry=results.setdefault(month,{})
+    if release_is_empty(worker.job,month):entry.update(state='not_applicable',message=NO_RELEASE_MESSAGE);worker.save();return
     collages=MissingCollageStore(worker.store)
     with release_lock(worker.store.root,base,folder,month,worker.stopped):
         # A partial set owned by this job may be continued; never replace user work.
@@ -78,11 +81,11 @@ def create_missing(worker,month):
             else:entry.update(state='existing',message='Existing collage or saved collage set kept.')
             worker.save();return
         images=directory/'release_images'
-        if not images.is_dir() or images.is_symlink():entry.update(state='no_images',message='No release_images folder available.');worker.save();return
+        if not images.is_dir() or images.is_symlink():entry.update(state='no_images',message='No extracted images are available; collage skipped.');worker.save();return
         worker.image_begin(month,['analyze','render'],reuse=True)
         worker.progress('collage_indexing','Reading release images · '+month,None,None,'images')
         opened=collages.index(folder,month);ids=[r['id'] for r in opened['images'] if not r['reason']]
-        if not ids:entry.update(state='no_images',message='No readable release images.');worker.save();return
+        if not ids:entry.update(state='no_images',message='No readable extracted images are available; collage skipped.');worker.save();return
         # Do not silently finish or replace someone else's manual editor draft.
         with collages.db() as db:
             drafts=db.execute('SELECT r.id,s.revision FROM releases r JOIN selections s ON s.release_id=r.id WHERE r.base=? AND r.folder=? AND r.month=? AND s.revision>0',

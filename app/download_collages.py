@@ -14,6 +14,9 @@ class DownloadCollageJob:
         self.job=worker.run.setdefault('download_collage_jobs',{}).setdefault(key,{
             'base':base,'creator_folder':folder,'creator':sub['creator'],'topic_url':sub['topic_url'],
             'month':month,'collage_results':{}})
+        from app.no_release import placeholder
+        with worker.history.connect() as db:names=[r['filename'] for r in db.execute("SELECT filename FROM downloads WHERE topic_url=? AND release_month=? AND state='downloaded'",(sub['topic_url'],month))]
+        self.job['intentional_no_release']=bool(names) and all(placeholder(n) for n in names)
         self.mount=mount_identity(base)
 
     def stopped(self):return self.worker.stopped()

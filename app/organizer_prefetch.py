@@ -30,7 +30,8 @@ class ImagePrefetch:
             for index,group in enumerate(worker.job['groups']):
                 if group['state']=='completed' or group.get('images') is not None or any(group.get(k) for k in ('version','repairs','storage_error')):continue
                 destination=pinned.path/group.get('release_directory',group['month'])/'release_images'
-                if worker.store.history.image_extraction(worker.job['topic_url'],group['records'],destination):continue
+                if worker.store.history.image_extraction(worker.job['topic_url'],group.get('storage_origins') or group['records'],destination):continue
+                if group.get('storage_origins') and worker.store.history.image_extraction(worker.job['topic_url'],group['records'],destination):continue
                 try:
                     records=json.loads(json.dumps(group['records']))
                     inputs=[{'relative':pinned.locate(r),'identity':None} for r in records]

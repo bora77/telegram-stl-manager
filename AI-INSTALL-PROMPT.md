@@ -128,6 +128,11 @@ decoding, not just archive listing. Use `tools/init-local.py` and
 `tools/build-catalog.py`, then `python3 -m app.catalog_server`. Do not build or
 install these components separately when the selected package already includes
 them. Do not install OCR, VNC, Telegram Desktop or an AI API as dependencies.
+When updating a source checkout, rebuild the custom CLI as well as updating Python
+code. Upload verification relies on the native binary's sent-message receipts.
+The organizer's on-demand Telegram image picker needs that CLI's preview-media
+support too. It uses the existing account; no AI, Telegram Desktop or screenshot
+dependency is needed. Images are imported only after explicit user selection.
 
 ## 2. Complete setup in the browser
 

@@ -65,6 +65,21 @@ class HistoryTests(unittest.TestCase):
         directory=self.record(receipt={'outputs':[{'destination':str(self.root/'private'/'outside.zip'),'size':12}]})
         self.assertEqual(self.view.view({})['groups'][0]['collages'],[])
 
+    def test_organizer_gallery_is_scoped_to_current_preview_without_history_scan(self):
+        directory=self.record(month='2021-01');directory.mkdir(parents=True)
+        image=directory/'My own collage.jpg';image.write_bytes(b'\xff\xd8example')
+        plan={'id':'preview','base':str(self.base),'creator':'Artist','creator_folder':'Artist','files':[{'month':'2021-01','release_directory':'Artist 2021-01'}]}
+        self.store.atomic_write(self.root/'data/organizer-plan.json',plan)
+        with patch.object(self.view,'catalogue',side_effect=AssertionError('Must not scan history')):
+            gallery=self.view.organizer_gallery('preview','Artist 2021-01')
+        self.assertEqual(len(gallery['collages']),1)
+        self.assertFalse(gallery['has_images'])
+        extracted=directory/'release_images';extracted.mkdir();(extracted/'preview.jpg').write_bytes(b'\xff\xd8example')
+        self.assertTrue(self.view.organizer_gallery('preview','Artist 2021-01')['has_images'])
+        self.assertEqual(self.view.image(gallery['collages'][0]['id'])[0],image.read_bytes())
+        for id,release in [('old-preview','Artist 2021-01'),('preview','Artist 2021-02'),('preview','../secret')]:
+            with self.assertRaises(ValueError):self.view.organizer_gallery(id,release)
+
     def test_recent_feed_uses_download_time_and_keeps_multiple_recent_releases(self):
         self.record(1,artist='Alpha',month='2026-11')
         self.record(2,artist='Alpha',month='2026-09')

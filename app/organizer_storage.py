@@ -40,6 +40,8 @@ def annotate(plan,history):
                     image_status=row['image_status'],image_count=row['image_count'],images_extracted_at=row['images_extracted_at'])
     from app.storage_naming import filename
     for file in plan.get('files',[]):
+        from app.no_release import record_is_empty
+        file['no_release']=file.get('telegram_status')=='matched' and record_is_empty(file)
         file['storage_conversion_planned']=file.get('telegram_status')=='matched' and pending_conversion(file,plan.get('storage_mode','off'))
         file.pop('storage_naming_error',None)
         try:file['storage_target_name']=filename(file['filename'],plan['creator_folder'],file.get('month'),plan.get('storage_config',{}),release=file.get('release_directory') or '')
@@ -157,7 +159,8 @@ def apply(worker,group,pinned,work,images):
     worker.store.history.record_storage(worker.job,origins,receipt)
     if images is not None:
         image_dir=pinned.path/directory/'release_images'
-        worker.store.history.record_image_extraction(worker.job['topic_url'],origins,images,image_dir,warnings=group.get('image_warnings',[]))
+        saved=worker.store.history.record_image_extraction(worker.job['topic_url'],origins,images,image_dir,warnings=group.get('image_warnings',[]),check=worker.check)
+        images=saved['images'];group['images']=images
         worker.store.history.record_storage_images(worker.job['topic_url'],[{'filename':Path(o['destination']).name,'size':o['size']} for o in stored],images,image_dir,warnings=group.get('image_warnings',[]),check=worker.check)
     for record in group['records']:record['storage_destination']=str(Path(next((o['destination'] for o in stored if o.get('source_filename')==record['filename']),stored[0]['destination'])).relative_to(pinned.path))
     state['committed']=True;worker.save()

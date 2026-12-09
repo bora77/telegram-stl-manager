@@ -22,6 +22,9 @@ for block in re.split(r'^## ', (root / 'CHANGELOG.md').read_text(), flags=re.M)[
     if notes:
         history.append('<article class="version-entry"><h3>' + html.escape(title.strip()) + '</h3><ul>'
                        + ''.join('<li>' + html.escape(note) + '</li>' for note in notes) + '</ul></article>')
+history_html=''.join(history[:4])
+if len(history)>4:
+    history_html+='<details class="older-releases"><summary>Older releases ('+str(len(history)-4)+')</summary>'+''.join(history[4:])+'</details>'
 version=(root/'VERSION').read_text().strip()
 if not re.fullmatch(r'\d+\.\d+\.\d+',version):raise ValueError('Invalid application version.')
 catalog = json.loads((root / "data/creators.json").read_text())
@@ -112,8 +115,14 @@ def write_page(name, content):
     temporary.replace(pages / name)
 
 
+def collage_gallery():
+    return (root/'templates/collage-gallery.html').read_text().replace('__GALLERY_VIEW__',(root/'web/collage-gallery.js').read_text())
+
+def telegram_preview():
+    return (root/'templates/telegram-preview.html').read_text().replace('__TELEGRAM_PREVIEW_VIEW__',(root/'web/telegram-preview.js').read_text())
+
 def history_panel(source):
-    return (root/'templates/history-panel.html').read_text().replace('__HISTORY_SOURCE__',source).replace('__HISTORY_VIEW__',(root/'web/history-view.js').read_text())
+    return (root/'templates/history-panel.html').read_text().replace('__HISTORY_SOURCE__',source).replace('__HISTORY_VIEW__',(root/'web/history-view.js').read_text()).replace('__COLLAGE_GALLERY__',collage_gallery())
 
 def gumroad_page():
     template=(root/'templates/mmf.html').read_text()
@@ -140,8 +149,8 @@ pages = {
         .replace("__APP_LAYOUT__", app_layout('queue')),
     'mmf.html': (root / 'templates/mmf.html').read_text().replace('__APP_LAYOUT__', app_layout('mmf')).replace('__MMF_VIEW__', (root / 'web/mmf-view.js').read_text()).replace('__HISTORY_PANEL__',history_panel('MMF')),
     'configuration.html': (root / 'templates/configuration.html').read_text().replace('__APP_LAYOUT__', app_layout('config')),
-    'whats-new.html': (root / 'templates/whats-new.html').read_text().replace('__APP_LAYOUT__', app_layout('news')).replace('__UPCOMING_FEATURES__', upcoming).replace('__VERSION_HISTORY__', ''.join(history)),
-    'organizer.html': (root / 'templates/organizer.html').read_text().replace('__APP_LAYOUT__', app_layout('organize')).replace('__RULES__', (root / 'web/selection-rules.js').read_text()),
+    'whats-new.html': (root / 'templates/whats-new.html').read_text().replace('__APP_LAYOUT__', app_layout('news')).replace('__UPCOMING_FEATURES__', upcoming).replace('__VERSION_HISTORY__', history_html),
+    'organizer.html': (root / 'templates/organizer.html').read_text().replace('__APP_LAYOUT__', app_layout('organize')).replace('__RULES__', (root / 'web/selection-rules.js').read_text()).replace('__COLLAGE_GALLERY__',collage_gallery()).replace('__TELEGRAM_PREVIEW__',telegram_preview()).replace('__ORGANIZER_GALLERY__',(root/'web/organizer-gallery.js').read_text()),
     'collages.html': (root / 'templates/collages.html').read_text().replace('__APP_LAYOUT__', app_layout('collages')).replace('__COLLAGE_VIEW__', (root / 'web/collage-view.js').read_text()),
 }
 for name, content in pages.items():

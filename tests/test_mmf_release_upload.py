@@ -11,7 +11,7 @@ from app.subscription_store import SubscriptionStore
 from app.mmf_manager import MMFManager
 from app.mmf_release_prepare import save as save_plan, rows as plans
 from app.mmf_release_upload import start, execute, attempts, save, status, drain, worker_lock
-from app.telegram_cli import require_release_collage
+from app.telegram_cli import require_release_collage,CLIError
 
 class FakeCLI:
     def __init__(self,missing_photo=False):self.messages=[];self.uploads=[];self.missing_photo=missing_photo
@@ -78,6 +78,41 @@ class UploadTests(unittest.TestCase):
         with patch('app.mmf_release_upload.subprocess.Popen') as launch:
             with self.assertRaisesRegex(Exception,'collage'):start(self.manager,{'preparation_id':'prepared'})
             launch.assert_not_called()
+
+    def test_sent_message_receipt_verifies_renamed_archive_and_records_remote_name(self):
+        client=FakeCLI();original=client._run
+        def renamed(args,*a,**kw):
+            result=original(args,*a,**kw)
+            if args[:2]==['stl','release-upload']:
+                message=client.messages[-1]
+                if '--photo' not in args:message['file']='server_normalized_name.7z'
+                progress=Path(args[args.index('--progress')+1]);data=json.loads(progress.read_text());data['sent_message_id']=message['id'];progress.write_text(json.dumps(data))
+            return result
+        client._run=renamed;row=self.begin();execute(self.manager,row,client)
+        self.assertEqual(row['state'],'complete');self.assertEqual(row['messages'][-1]['filename'],'server_normalized_name.7z')
+        self.assertEqual(row['files'][-1]['remote_name'],'server_normalized_name.7z')
+
+    def test_wrong_sent_message_receipt_does_not_accept_other_matching_upload(self):
+        client=FakeCLI();original=client._run
+        def wrong(args,*a,**kw):
+            result=original(args,*a,**kw)
+            if args[:2]==['stl','release-upload']:
+                progress=Path(args[args.index('--progress')+1]);data=json.loads(progress.read_text());data['sent_message_id']=9999;progress.write_text(json.dumps(data))
+            return result
+        client._run=wrong;row=self.begin()
+        with self.assertRaisesRegex(CLIError,'Could not verify delivery'):execute(self.manager,row,client)
+        self.assertNotEqual(row['state'],'complete')
+
+    def test_channel_default_uses_successful_upload_even_after_failed_bot_attempt(self):
+        from app.mmf_release_prepare import preparation_status
+        key='a'*64;self.plan.update(release_key=key,number=0,keys=['A']);save_plan(self.manager,self.plan)
+        failed=self.begin();failed['state']='failed';save(self.manager,failed)
+        self.assertFalse(preparation_status(self.manager)[key]['packages'][0]['channel_uploaded'])
+        good=self.begin();execute(self.manager,good,FakeCLI())
+        later={**good,'id':'failed-bot','state':'failed','created_at':good['created_at']+1,'delivery':{'mode':'bot','destination':'@example_bot'}};save(self.manager,later)
+        self.assertTrue(preparation_status(self.manager)[key]['packages'][0]['channel_uploaded'])
+        save_plan(self.manager,{**self.plan,'id':'addendum','number':1,'keys':['B']})
+        self.assertFalse(preparation_status(self.manager)[key]['packages'][1]['channel_uploaded'])
     def test_changed_destination_blocks_before_sending(self):
         row=self.begin();client=FakeCLI();client.destinations=lambda:{'destinations':[]}
         with self.assertRaisesRegex(Exception,'unavailable'):execute(self.manager,row,client)
@@ -371,6 +406,38 @@ class BotUploadTests(UploadTests):
                 self.assertEqual(actions,['/start','creator','loyalty']+(['append'] if existing else []))
                 self.assertEqual(conversation.upload_filename('1 Year Rewards Addendum 1.7z.002'),'3D Art Guy - Loyalty - 1 Year Rewards Addendum 1.7z.002')
                 self.assertNotIn('Complete',actions)
+
+    def test_welcome_addendum_follows_direct_or_append_category_prompt(self):
+        from app.mmf_release_flow import BotConversation
+        for existing in (False,True):
+            client=BotCLI();actions=[]
+            def run(args,*rest,**kwargs):
+                value=args[args.index('--value')+1];actions.append(value)
+                if value=='/start':client.incoming('Select creator',[{'Text':'Example','Data':'creator'}])
+                elif value=='creator':client.incoming('Select category',[{'Text':'Welcome Pack','Data':'welcome'},{'Text':'Monthly','Data':'monthly'}])
+                elif value=='welcome':
+                    if existing:client.incoming('A release for Example - Welcome Pack already exists. What do you want to do.',[{'Text':'Append to release','Data':'append'}])
+                    else:client.incoming('Upload a release for Example or click paused when there was no release this month.\nThe filename should start with:\nExample - Welcome Pack')
+                elif value=='append':client.incoming('Upload additional files for Example 1234\nThe filename should start with:\nExample - Welcome Pack')
+                else:raise AssertionError('Unexpected command: '+value)
+            client._run=run
+            conversation=BotConversation(client,Path(self.temp.name),{'profile':'eve','creator':'Example','month':None,'release_kind':'welcome_pack','append':True,'destination':'@example_bot'},lambda label:client.messages,lambda *args:None)
+            conversation.begin()
+            self.assertEqual(actions,['/start','creator','welcome']+(['append'] if existing else []))
+            self.assertNotIn('Complete',actions)
+
+    def test_welcome_addendum_ignores_prompt_for_another_category(self):
+        from app.mmf_release_flow import BotConversation
+        client=BotCLI()
+        def run(args,*rest,**kwargs):
+            value=args[args.index('--value')+1]
+            if value=='/start':client.incoming('Select creator',[{'Text':'Example','Data':'creator'}])
+            elif value=='creator':client.incoming('Select category',[{'Text':'Welcome Pack','Data':'welcome'}])
+            elif value=='welcome':client.incoming('Upload a release for Example. The filename should start with: Example - 26-11')
+        client._run=run
+        conversation=BotConversation(client,Path(self.temp.name),{'profile':'eve','creator':'Example','month':None,'release_kind':'welcome_pack','append':True,'destination':'@example_bot'},lambda label:client.messages,lambda *args:None)
+        with patch('app.mmf_release_flow.time.sleep',side_effect=RuntimeError('Still waiting for the correct category')):
+            with self.assertRaisesRegex(RuntimeError,'correct category'):conversation.begin()
 
     def test_failed_channel_upload_never_starts_bot(self):
         row=self.begin_bot();client=BotCLI();original=client._run

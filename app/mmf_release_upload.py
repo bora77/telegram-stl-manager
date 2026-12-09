@@ -439,8 +439,9 @@ def execute(manager,row,client=None):
             prefix=conversation.choice['creator']+' - Loyalty'
             compatible=source and all(
                 m.get('caption','').startswith(prefix) and
-                (m['kind']=='collage' or m['filename'].startswith(prefix+' - '))
-                for m in source['messages'])
+                (m['kind']=='collage' or (f.get('name','').startswith(prefix+' - ')
+                 and m['filename']==f.get('remote_name',f.get('name'))))
+                for f,m in zip(source['files'],source['messages']))
             if not compatible:
                 target=manager.store.config().get('release_pad_destination','')
                 if not re.fullmatch(r'-[1-9][0-9]{0,18}',target):raise ValueError('Choose Your Telegram Release Channel in Configuration.')
@@ -514,15 +515,22 @@ def execute(manager,row,client=None):
             client._run(args,work,lambda:False,tick=tick,timeout=3600)
             tick();info['state']='verifying';row['speed_mbps']=0
             update('verifying',f'Verifying {info["name"]} at the selected destination.')
+            receipt=json.loads(progress_file.read_text()) if progress_file.exists() else {}
+            sent_id=receipt.get('sent_message_id')
+            if sent_id is not None and (type(sent_id) is not int or sent_id<=0):raise CLIError('Invalid upload message receipt; the file may already be delivered.')
             matches=[]
             for m in export(f'after-{index}'):
                 raw=m['raw'];media=raw.get('Media') or {}
                 if m['id'] in before or not raw.get('Out') or raw.get('Message')!=info['caption']:continue
+                if sent_id is not None and m['id']!=sent_id:continue
                 if photo and media.get('Photo'):matches.append(m)
-                if not photo and m.get('file')==sent_path.name and (media.get('Document') or {}).get('Size')==info['size']:matches.append(m)
+                if not photo and (sent_id is not None or m.get('file')==sent_path.name) and (media.get('Document') or {}).get('Size')==info['size']:matches.append(m)
             if len(matches)!=1:raise CLIError('Could not verify delivery. Check the selected destination before re-uploading; the message may already exist.')
             info.update(uploaded=info['size'],state='complete');row['bytes']=sum(f['uploaded'] for f in staged)
-            row['messages'].append({'message_id':matches[0]['id'],'filename':sent_path.name,'kind':info['kind'],'caption':info['caption']});save(manager,row)
+            remote_name=sent_path.name if photo else matches[0].get('file')
+            if not isinstance(remote_name,str) or not remote_name:raise CLIError('Delivered archive has no filename; review the saved message.')
+            info['remote_name']=remote_name
+            row['messages'].append({'message_id':matches[0]['id'],'filename':remote_name,'kind':info['kind'],'caption':info['caption']});save(manager,row)
         if conversation:
             first=min(m['message_id'] for m in row['messages'])
             conversation.baseline={k:v for k,v in conversation.baseline.items() if k<first}

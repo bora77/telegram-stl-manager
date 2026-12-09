@@ -130,6 +130,11 @@ function confirmReleasedModal(pack){
  confirm.onclick=async()=>{if(pending)return;pending=true;confirm.disabled=true;confirm.textContent='Saving confirmation…';cancel.textContent='Close';error.hidden=true;const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),20000);try{await request('released',{preparation_id:pack.id,attempt_id:pack.upload.id,confirmed:true},{signal:controller.signal});dialog.close();await refresh(false,true);}catch(e){error.textContent=e.name==='AbortError'?'The server did not respond in time. Your confirmation may already be saved. Close this dialog and refresh the release status before retrying.':e.message;error.hidden=false;}finally{clearTimeout(timer);pending=false;confirm.disabled=false;confirm.textContent='Confirm published';}};
  dialog.showModal();cancel.focus();
 }
+function defaultReleaseMode(group,pack=null){
+ const prep=data.preparations?.[group.key];
+ const current=pack||(!prep?.pending&&group.items.every(i=>(prep?.keys||[]).includes(i.key))?(prep?.packages||[]).filter(p=>p.id).at(-1):null);
+ return current?.channel_uploaded?'bot':'pad';
+}
 function releaseModal(group,pack=null){
  const dialog=document.createElement('dialog');dialog.className='release-dialog';dialog.setAttribute('aria-labelledby','release-dialog-title');
  const title=text('h2','Make release');title.id='release-dialog-title';dialog.append(title,text('p',group.creator+' · '+(pack?.title||group.name)));
@@ -137,6 +142,7 @@ function releaseModal(group,pack=null){
  const form=document.createElement('form');form.method='dialog';
  const label=(caption,node)=>{const l=text('label',caption);if(!node.hasAttribute('aria-label'))node.setAttribute('aria-label',caption);l.append(node);return l};
  const mode=document.createElement('select');mode.setAttribute('aria-label','Release action');mode.append(new Option('Upload to my release channel','pad'),new Option('Release through a bot','bot'),new Option('Just mark as finished','finished'));form.append(label('What would you like to do?',mode));
+ mode.value=defaultReleaseMode(group,pack);
  const botFields=document.createElement('div'),saved=data.release_bot_settings||{};
  const bot=document.createElement('input');bot.value=saved.destination||'';bot.placeholder='@your_release_bot';
  const creator=document.createElement('input');creator.value=group.creator;

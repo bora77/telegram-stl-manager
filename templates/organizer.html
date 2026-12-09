@@ -32,20 +32,25 @@
 .artist-field{display:grid;gap:8px;min-width:0}.artist-picker-row{display:flex;align-items:center;gap:10px;min-width:0}.artist-picker-row select{flex:1;min-width:0}.artist-picker-row #organizer-artist-logo{flex:none;display:flex}.artist-picker-row .artist-profile-badge{margin:0}
 .selection-fields .assigned-choice{display:flex;align-items:center;gap:8px;font-size:12px;cursor:pointer}.selection-fields .assigned-choice input{width:16px;height:16px;min-width:16px;padding:0;margin:0;accent-color:#7651a6}
 </style>
+<style>.processing-actions,#organization-actions{display:flex;align-items:flex-start;gap:12px;flex-wrap:wrap}.processing-options{margin:0}.processing-options>summary{cursor:pointer;color:#654091;font-size:14px;font-weight:600;min-height:44px;line-height:20px;padding:12px 0}.processing-options .image-choice{margin-top:12px}.processing-options>summary:focus-visible{outline:2px solid #8053c0;outline-offset:3px}#collage-name-details{margin-top:14px}</style>
 <main class="app-main">__APP_LAYOUT__
 <p>Register archives you already have as downloaded in this tool and organize them into the same creator and release folder structure used for new downloads. Choose an artist and its existing folder, then preview the matches and proposed changes before applying them.</p>
-<section class="panel"><div class="selection-fields"><label>Find artist<input id="search" type="search" placeholder="Search the approved Table of Contents"></label><div class="artist-field"><label for="artist">Artist</label><div class="artist-picker-row"><select id="artist"><option value="">Choose an artist</option></select><span id="organizer-artist-logo"></span></div><label class="assigned-choice"><input id="assigned-only" type="checkbox"> With assigned folder</label></div><label>Existing creator folder<select id="folder"><option value="">Choose an existing folder</option></select><small id="folder-hint" aria-live="polite">Choose an artist first.</small></label></div><div class="action-buttons"><button id="preview" class="primary" disabled>Preview</button><button id="stop" hidden>Stop</button></div><p id="base" class="path"></p><small>Preview reads exact filenames and sizes from Telegram. It does not move files.</small><p id="page-error" role="alert" hidden></p></section>
+<section class="panel"><div class="selection-fields"><label>Find artist<input id="search" type="search" placeholder="Search the approved Table of Contents"></label><div class="artist-field"><label for="artist">Artist</label><div class="artist-picker-row"><select id="artist"><option value="">Choose an artist</option></select><span id="organizer-artist-logo"></span></div><label class="assigned-choice"><input id="assigned-only" type="checkbox" checked> With assigned folder</label></div><label>Existing creator folder<select id="folder"><option value="">Choose an existing folder</option></select><small id="folder-hint" aria-live="polite">Choose an artist first.</small></label></div><div class="action-buttons"><button id="preview" class="primary" disabled>Preview</button><button id="stop" hidden>Stop</button></div><p id="base" hidden></p><p id="page-error" role="alert" hidden></p></section>
 <section id="application" class="panel organizer-run" aria-live="polite" hidden>
 <div id="organization-activity" class="organization-activity"><strong id="application-title" class="application-heading"></strong><p id="application-message"></p><div class="organization-overview"><strong id="application-percent"></strong><span id="application-counts"></span></div><progress id="application-progress" max="100" aria-label="Organization progress" hidden></progress></div>
 <div id="organization-phase" class="organization-phase" hidden><strong id="phase-release"></strong><strong id="phase-title">Current operation</strong><progress id="phase-progress" max="100" aria-label="Current organization phase progress" hidden></progress><small id="phase-detail" hidden></small></div>
-<details id="error-details" hidden><summary>Show error details</summary><pre id="error-text"></pre></details><details id="image-warning-details" hidden open><summary id="image-warning-summary">Warnings</summary><ul id="image-warnings"></ul></details><div id="organization-actions" class="action-buttons" hidden><button id="repair" class="primary" hidden>Download missing/incomplete parts &amp; retry</button><label id="resume-collages-label" class="image-choice" hidden><input id="resume-collages" type="checkbox"> Create missing collages when resuming</label><button id="resume" hidden>Resume organization</button></div><small id="repair-hint" hidden></small></section>
+<details id="error-details" hidden><summary>Show error details</summary><pre id="error-text"></pre></details><details id="image-warning-details" hidden open><summary id="image-warning-summary">Warnings</summary><ul id="image-warnings"></ul></details><div id="organization-actions" class="action-buttons" hidden><button id="repair" class="primary" hidden>Download missing/incomplete parts &amp; retry</button><button id="resume" hidden>Resume organization</button><details id="resume-options" class="processing-options" hidden><summary>Processing options</summary><label id="resume-collages-label" class="image-choice" hidden><input id="resume-collages" type="checkbox"> Create missing collages when resuming</label></details></div><small id="repair-hint" hidden></small></section>
 <section id="preview-panel" class="panel" hidden><h2 id="preview-artist"></h2><div id="status" role="status"></div><progress id="scan" hidden aria-label="Telegram comparison progress"></progress><small id="scan-detail" hidden></small><small id="live-note" hidden>Updates automatically while the organizer is running.</small>
 <div id="preview-results" hidden><div id="metrics" class="metrics"></div>
-<div id="apply-controls" class="apply-controls" hidden><label class="image-choice"><input id="extract-images" type="checkbox" checked> Extract images for releases without a saved result</label><label class="image-choice"><input id="create-collages" type="checkbox"> Create missing collages</label><details id="collage-name-details" hidden><summary id="collage-name-summary"></summary><ul id="collage-name-list"></ul></details><button id="apply" class="primary" disabled>Apply remaining work</button></div>
+<div id="apply-controls" class="apply-controls" hidden><div class="processing-actions"><button id="apply" class="primary" disabled>Process remaining work</button><details class="processing-options"><summary>Processing options</summary><label class="image-choice"><input id="extract-images" type="checkbox" checked> Extract images for releases without a saved result</label><label class="image-choice"><input id="create-collages" type="checkbox"> Create missing collages</label></details></div><details id="collage-name-details" hidden><summary id="collage-name-summary"></summary><ul id="collage-name-list"></ul></details></div>
 <div class="controls"><label>Show<select id="filter"><option value="all" selected>All files</option><option value="move">To move</option><option value="record">To record as downloaded</option><option value="recorded">Recorded as downloaded</option><option value="review">Needs review</option><option value="keep">Already structured</option></select></label></div>
-<div class="table"><table><thead><tr><th>Existing file</th><th>Monthly location</th><th>Folder action</th><th>Local size</th><th>Telegram size</th><th>Comparison</th><th>Download history</th></tr></thead><tbody id="rows"></tbody></table></div>
+<div class="table"><table><thead><tr><th>Existing file</th><th>Monthly location</th><th>Folder action</th><th class="status-column">Size</th><th class="status-column">Match</th><th class="status-column">Images</th><th class="status-column">Download history</th></tr></thead><tbody id="rows"></tbody></table></div>
 <details id="scan-notes" hidden><summary>Scan notes</summary><ul id="warnings"></ul></details><small>Matches use exact filenames and byte sizes. Different names or sizes stay for review.</small></div></section>
-</main><script>
+<style>.organizer-release-heading{display:flex;align-items:center;gap:12px}.organizer-release-heading .release-toggle{flex:1;min-width:0}.organizer-gallery-slot{display:flex;flex:0 0 68px;width:68px;height:68px;align-items:center;justify-content:center;text-align:center;background:#f4f0f7;color:#9b8ea5;border-radius:8px;font-size:11px}.organizer-gallery-thumb{position:relative;width:68px;height:68px;min-height:0;padding:0!important;border:1px solid #d8d3e0;border-radius:8px;overflow:hidden;background:#f1edf6;cursor:pointer}.organizer-gallery-thumb img{display:block;width:100%;height:100%;object-fit:contain}.organizer-gallery-count{position:absolute;right:2px;bottom:2px;background:#39244bdd;color:white;padding:2px 4px;border-radius:5px;font-size:10px}@media(max-width:600px){.organizer-gallery-slot,.organizer-gallery-thumb{width:48px;height:48px}.organizer-gallery-slot{flex-basis:48px;font-size:9px}.organizer-release-heading{gap:8px}}</style>
+__COLLAGE_GALLERY__
+<style>th.status-column,td.status-column{text-align:center;width:70px;min-width:60px;vertical-align:middle}.organizer-status{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:50%;font-size:19px;font-weight:700;line-height:1;cursor:help}.organizer-status.ok{color:#26714c;background:#e4f3eb}.organizer-status.warning{color:#936014;background:#fff0d7}.organizer-status.unknown{color:#807787;background:#eeeaf2}.organizer-status:focus-visible{outline:2px solid #8053c0;outline-offset:3px}</style>
+__TELEGRAM_PREVIEW__
+</main><script>__ORGANIZER_GALLERY__</script><script>
 __RULES__
 const el=id=>document.getElementById(id);
 let creators=[],subscriptions=[],current={files:[]},ready=false;
@@ -64,8 +69,43 @@ const applicable=f=>['move','keep','duplicate'].includes(f.action)&&f.telegram_s
 const releaseFolder=f=>f.release_directory||(f.destination?.includes('/')?f.destination.split('/')[0]:'')||f.month||'';
 const exactBytes=value=>Number.isSafeInteger(value)&&value>=0?value.toLocaleString()+' bytes':'—';
 const telegramBytes=f=>f.storage_managed?(f.storage_origins?.length===1?f.storage_origins[0].size:null):Number.isSafeInteger(f.telegram_bytes)?f.telegram_bytes:null;
+function sizeStatus(file){
+ const expected=telegramBytes(file),known=Number.isSafeInteger(file.size)&&file.size>=0&&Number.isSafeInteger(expected)&&expected>=0;
+ const same=known&&file.size===expected;
+ return {kind:same?'ok':known?'warning':'unknown',symbol:same?'✓':known?'≠':'?',text:(same?'Sizes match.':known?'Sizes differ.':'Size comparison unavailable.')+'\nLocal: '+exactBytes(file.size)+'\nTelegram: '+exactBytes(expected)+(file.storage_managed?'\nRecorded storage representation; converted or combined archives can differ from their Telegram originals.':'')};
+}
+function matchStatus(files){
+ const count=files.filter(f=>f.telegram_status==='matched').length,all=count===files.length;
+ const pending=files.every(f=>f.telegram_status==='pending');
+ const details=files.filter(f=>f.telegram_status!=='matched').map(f=>(f.filename||f.source)+': '+({unmatched:'No name match',size_mismatch:'Size differs',size_unreadable:'Size unknown',ambiguous:'Multiple matches',pending:'Not checked yet'}[f.telegram_status]||'Needs review'));
+ return {kind:all?'ok':pending?'unknown':'warning',symbol:all?'✓':pending?'…':'!',text:count+' / '+files.length+' files match Telegram.'+(details.length?'\n'+details.join('\n'):'')};
+}
+function imagesStatus(results){
+ const complete=results.filter(r=>['complete','complete_with_warnings'].includes(r.image_status)).length;
+ const warnings=results.some(r=>r.image_status==='complete_with_warnings');
+ const known=results.every(r=>Number.isSafeInteger(r.image_count)&&r.image_count>=0),count=results.reduce((n,r)=>n+(r.image_count||0),0);
+ if(warnings)return {kind:'warning',symbol:'!',text:'Image extraction has warnings.\n'+count+' extracted images; '+complete+' / '+results.length+' archive sets checked.'};
+ if(complete!==results.length)return {kind:'unknown',symbol:'…',text:'Image extraction incomplete or not checked.\n'+complete+' / '+results.length+' archive sets checked; '+count+' images recorded.'};
+ if(count>0)return {kind:'ok',symbol:'✓',text:'Image extraction complete.\n'+(known?'':'At least ')+count+' extracted images.'};
+ return {kind:'unknown',symbol:known?'⊘':'?',text:known?'Extraction checked; no extracted images available for a collage.':'Extraction recorded complete; image count unavailable.'};
+}
+function statusCell(status){const cell=node('td','','status-column'),icon=node('span',status.symbol,'organizer-status '+status.kind);icon.title=status.text;icon.setAttribute('aria-label',status.text);icon.setAttribute('role','img');icon.tabIndex=0;cell.append(icon);return cell}
+function imageStatusCell(status){const cell=statusCell(status);cell.classList.add('organizer-image-status');cell.dataset.extractionWarning=String(status.kind==='warning');return cell}
+function showAvailableReleaseImages(rows){
+ for(const row of rows){const cell=row.querySelector('.organizer-image-status');if(!cell||cell.dataset.extractionWarning==='true')continue;
+  const icon=cell.querySelector('.organizer-status');icon.textContent='✓';icon.className='organizer-status ok';icon.title='Images are available for this release, including any imported Telegram previews.';icon.setAttribute('aria-label',icon.title);
+ }
+}
+function historyCell(files){
+ const missing=files.filter(f=>!f.already_recorded&&!f.outcome?.recorded),complete=!missing.length;
+ const text=complete?'All '+files.length+' files recorded as downloaded.':(files.length-missing.length)+' / '+files.length+' recorded.\nNot recorded:\n'+missing.map(f=>(f.filename||f.source)+(f.outcome?.state==='needs_review'?' · Needs review':f.would_record?' · Awaiting recording':'')).join('\n');
+ const cell=statusCell({kind:complete?'ok':'warning',symbol:complete?'✓':'!',text});
+ if(!complete)cell.append(node('small',files.length===1?'Not recorded':missing.length+' missing'));
+ return cell;
+}
+function collageMessage(message=''){return String(message).replaceAll('No release_images folder available.','No extracted images are available; collage skipped.').replaceAll('No readable release images.','No readable extracted images are available; collage skipped.')}
 function cleanMessage(message=''){
- const lines=String(message).replace(/\x1b\[[0-?]*[ -/]*[@-~]/g,'').replace(/\x08+|\r/g,'\n').replace(/[\x00-\x07\x0b-\x1f\x7f]/g,'').split('\n').map(line=>line.replace(/[ \t]+/g,' ').trim()).filter(line=>line&&!/^\d{1,3}%(?:\s|$)/.test(line));
+ const lines=collageMessage(message).replace(/\x1b\[[0-?]*[ -/]*[@-~]/g,'').replace(/\x08+|\r/g,'\n').replace(/[\x00-\x07\x0b-\x1f\x7f]/g,'').split('\n').map(line=>line.replace(/[ \t]+/g,' ').trim()).filter(line=>line&&!/^\d{1,3}%(?:\s|$)/.test(line));
  return [...new Set(lines)].join('\n');
 }
 function jobMessage(job){
@@ -79,7 +119,7 @@ function node(tag,text,className){const n=document.createElement(tag);n.textCont
 function rememberView(){
  if(!ready||!viewLoaded)return;
  const text=JSON.stringify({base:el('base').textContent,topic_url:el('artist').value,creator_folder:el('folder').value,
-  plan_id:previewPlanId,preview_choice:previewChoice,job_id:followingJobId,filter:el('filter').value,extract_images:el('extract-images').checked,create_collages:el('create-collages').checked,expanded_releases:[...expandedReleases]});
+  plan_id:previewPlanId,preview_choice:previewChoice,job_id:followingJobId,filter:el('filter').value,extract_images:el('extract-images').checked,create_collages:el('create-collages').checked});
  if(text===savedViewText)return;
  try{sessionStorage.setItem(viewStorageKey,text);savedViewText=text}catch{}
 }
@@ -99,7 +139,7 @@ function restoreView(){
   el('artist').value=saved.topic_url;el('folder').value=saved.creator_folder;
   el('folder-hint').textContent='Restored folder selection.';
   previewPlanId=saved.plan_id;previewChoice=saved.preview_choice;followingJobId=saved.job_id;
-  expandedReleases=new Set(Array.isArray(saved.expanded_releases)?saved.expanded_releases.filter(key=>typeof key==='string'):[]);
+  expandedReleases.clear();collapsedReleases.clear();
   if([...el('filter').options].some(o=>o.value===saved.filter))el('filter').value=saved.filter;
   if(typeof saved.extract_images==='boolean')el('extract-images').checked=saved.extract_images;
   if(typeof saved.create_collages==='boolean')el('create-collages').checked=saved.create_collages;
@@ -127,6 +167,7 @@ function acceptPlan(plan){
  if(job&&followingJobId===job.id&&sameChoice(job)&&job.display_plan){
   plan={...job.display_plan,state:running?'applying':'completed',application:job};
  }
+ if(plan.id!==current.id){expandedReleases.clear();collapsedReleases.clear()}
  current=plan;
  if(plan.id&&sameChoice(plan)&&(previewRunning()||(planJob()&&followingJobId===job?.id))){previewPlanId=plan.id;previewChoice=choiceKey()}
 }
@@ -155,8 +196,9 @@ function render(){
  renderTable();renderApplication();rememberView();
 }
 function renderTable(){
- const signature=JSON.stringify([current.id,current.topic_url,current.creator_folder,choiceKey(),current.state,current.supports_folder_apply,current.files,current.warnings,planJob()?.files,planJob()?.state,planJob()?.release_folder,current.folder_results,current.collage_coverage,planJob()?.collage_coverage,el('filter').value,actionPending,ready,el('extract-images').checked,el('create-collages').checked]);
+ const signature=JSON.stringify([current.id,current.topic_url,current.creator_folder,choiceKey(),current.state,current.supports_folder_apply,current.files,current.warnings,planJob()?.files,planJob()?.state,planJob()?.release_folder,planJob()?.repair_files,current.folder_results,current.collage_coverage,planJob()?.collage_coverage,el('filter').value,actionPending,ready,el('extract-images').checked,el('create-collages').checked]);
  if(signature===tableSignature)return;
+ OrganizerGallery.begin(current.id);
  tableSignature=signature;
  const folderResults=current.folder_results||{};
  const outcomes=new Map([...Object.values(folderResults).flatMap(r=>r.files||[]),...(planJob()?.files||[])].map(f=>[f.source,f]));
@@ -167,11 +209,14 @@ function renderTable(){
  const toMove=f=>['move','duplicate'].includes(f.action)&&!f.outcome?.moved&&!needsReview(f);
  el('metrics').replaceChildren();
  const coverage=Object.values(Object.assign({},current.collage_coverage,...Object.values(folderResults).map(r=>r.collage_coverage||{}),planJob()?.collage_coverage));
- const collageMetrics=coverage.length?[['Releases with collages',coverage.filter(r=>r.state==='present').length],['Releases missing collages',coverage.filter(r=>r.state==='missing').length],['Collage images',coverage.reduce((sum,r)=>sum+r.count,0)],...(coverage.some(r=>r.state==='unknown')?[['Collage status unknown',coverage.filter(r=>r.state==='unknown').length]]:[])]:[];
- const fileBox=node('div','','metric'),filePair=node('div','','metric-pair');
- filePair.append(node('strong',String(files.length)),node('span','/ '+files.filter(f=>f.telegram_status==='matched').length,'metric-secondary'));
- fileBox.append(filePair,node('span','Files/Matched'));el('metrics').append(fileBox);
- for(const [label,count] of [['To move',files.filter(toMove).length],['To record',files.filter(toRecord).length],['Recorded',files.filter(recorded).length],['Needs review',files.filter(needsReview).length],...collageMetrics]){
+ function pairedMetric(label,first,second,description=''){
+  const box=node('div','','metric'),pair=node('div','','metric-pair');pair.append(node('strong',String(first)),node('span','/ '+second,'metric-secondary'));box.append(pair,node('span',label));if(description)box.title=description;el('metrics').append(box);
+ }
+ pairedMetric('Files/Matched',files.length,files.filter(f=>f.telegram_status==='matched').length);
+ pairedMetric('Recorded/To record',files.filter(recorded).length,files.filter(toRecord).length);
+ if(coverage.length)pairedMetric('Collages complete/Missing',coverage.filter(r=>r.state==='present').length,coverage.filter(r=>r.state==='missing').length,'Releases with saved collages / releases missing collages');
+ const collageMetrics=coverage.some(r=>r.state==='unknown')?[['Collage status unknown',coverage.filter(r=>r.state==='unknown').length]]:[];
+ for(const [label,count] of [['To move',files.filter(toMove).length],['Needs review',files.filter(needsReview).length],...collageMetrics]){
   const box=node('div','','metric');box.append(node('strong',String(count)),node('span',label));el('metrics').append(box);
  }
  const filter=el('filter').value;
@@ -183,39 +228,28 @@ function renderTable(){
  const archiveFile=f=>/\.(?:7z|zipx?|rar|tar|gz|bz2|xz|tgz|tbz2|txz|[rz]\d{2,})$|\.\d{3,}$/i.test(f.filename);
  const folders=new Map();
  for(const f of files){const folder=releaseFolder(f);if(!folders.has(folder))folders.set(folder,[]);folders.get(folder).push(f)}
- // Check the whole release before applying the table filter: unfinished files
- // must never be hidden by a completed release summary.
- const completeFolders=new Set([...folders].filter(([,group])=>!previewRunning()&&group.every(f=>applicable(f)&&recorded(f)&&!needsReview(f)&&!toMove(f)&&!f.outcome?.error&&(!f.outcome||f.outcome.state==='completed')&&(!(f.storage_conversion_planned||f.storage_rename_planned)||f.outcome?.storage_state==='complete')&&['complete','complete_with_warnings'].includes(imageResult(f).image_status))).map(([folder])=>folder));
- const rows=document.createDocumentFragment(),shownImageGroups=new Set(),shownMonths=new Set(),toggles=new Map();
+ const rows=document.createDocumentFragment(),shownMonths=new Set(),toggles=new Map();
  const focusedRelease=el('rows').contains(document.activeElement)?document.activeElement.dataset.releaseKey:null;
  function fileRow(f){
   const row=node('tr',''),name=node('td',f.source),destination=node('td',f.outcome?.destination||f.destination||'Month needs review'),action=node('td','');
+  row.hidden=true;
   const moved=['move','duplicate'].includes(f.action)&&f.outcome?.moved,skipped=f.outcome?.state==='needs_review';
   action.append(node('span',moved?(f.action==='duplicate'?'Duplicate removed':'Moved'):skipped?'Needs review':({duplicate:'Compare and remove duplicate',move:'Would move',keep:'Keep in place',conflict:'Conflict',review:'Needs review'})[f.action],'badge '+(moved?'moved':skipped?'review':f.action)));
   const phase=({checking_duplicates:'Comparing duplicate contents',pending:'Waiting',waiting:'Waiting for download',preparing:'Preparing release',extracting:'Extracting images',images:'Moving release images',moving:'Moving archives',recording:'Recording in history',moved:'Waiting for history',repair_download:'Downloading replacement',repair_backup:'Backing up incomplete original',repair_move:'Moving replacement',paused:'Paused',needs_review:'Skipped; other releases continue',completed:'Complete'})[f.outcome?.state];
   if(phase)action.append(node('small',phase));
   if(f.storage_protected)action.append(node('small',`${f.storage_protected} release archive · format managed by its release workflow`));
-  else if(f.storage_conversion_planned&&!f.outcome?.storage_state)action.append(node('small','Storage format will be checked on Apply.'));
+  else if(f.storage_conversion_planned&&!f.outcome?.storage_state)action.append(node('small','Storage format will be checked when processing.'));
   if(f.storage_rename_planned&&!f.outcome?.storage_state)action.append(node('small','Stored name: '+f.storage_target_name));
   if(f.storage_naming_error)action.append(node('small',f.storage_naming_error,'review'));
   if(f.reason)action.append(node('small',f.reason));
   if(f.outcome?.error){const details=node('details','');details.append(node('summary','Release error'),node('pre',cleanMessage(f.outcome.error)));action.append(details)}
-  const match=node('td','');
-  match.append(node('span',(f.storage_managed?'Recorded storage copy':({matched:'Name + size match',unmatched:'No name match',size_mismatch:'Size differs',size_unreadable:'Size needs review',ambiguous:'Multiple matches',pending:'Pending'})[f.telegram_status]||f.telegram_status),'badge '+f.telegram_status));
-  if(f.telegram_name&&f.telegram_name!==f.filename)match.append(node('small',f.telegram_name));
-  const localSize=node('td',exactBytes(f.size),'size-cell');
-  const telegramSize=node('td',exactBytes(telegramBytes(f)),'size-cell');
-  const record=node('td',f.outcome?.recorded?'Recorded':f.already_recorded?'Already recorded':skipped?'Not recorded; needs review':f.would_record?(f.outcome?'Pending recording':'Would record as downloaded'):'No history change proposed');
+  const match=matchStatus([f]);if(f.telegram_name&&f.telegram_name!==f.filename)match.text+='\nTelegram filename: '+f.telegram_name;
+  const size=statusCell(sizeStatus(f));
+  const record=historyCell([f]);
   const images=imageResult(f);
-  if(images.image_status){
-   const group=imageGroup(f),parts=f.outcome?.image_group_parts||f.image_group_parts||1;
-   const shared=parts>1&&shownImageGroups.has(group);
-   const total=(images.image_count?`Images extracted (${images.image_count})`:'Checked: no images found')+(parts>1?` · ${parts}-part archive`:'');
-   const label=shared?(images.image_count?'Images shared with this archive set':'Checked with this archive set'):total;
-   const result=node('small',label+(images.image_status==='complete_with_warnings'?' · warnings':''),'image-result');
-   result.title=total;record.append(result);shownImageGroups.add(group);
-  }
-  row.append(name,destination,action,localSize,telegramSize,match,record);return row;
+  const imageStatus=f.no_release?{kind:'unknown',symbol:'—',text:'Telegram marks this month as No Release. Images are not required.'}:imagesStatus([images]),parts=f.outcome?.image_group_parts||f.image_group_parts||1;
+  if(parts>1)imageStatus.text+='\nShared result for this '+parts+'-part archive; images are not duplicated per part.';
+  row.append(name,destination,action,size,statusCell(match),imageStatusCell(imageStatus),record);return row;
  }
  for(const [folder,group] of [...folders].sort(([a],[b])=>(a||'\uffff').localeCompare(b||'\uffff',undefined,{numeric:true}))){
   if(!group.some(visible))continue;
@@ -224,35 +258,46 @@ function renderTable(){
   const details=group.filter(visible).map(fileRow),summary=node('tr','','release-summary'),name=node('td',''),toggle=node('button','','release-toggle'),chevron=node('span','','release-chevron');
   name.colSpan=2;
   toggle.type='button';toggle.dataset.releaseKey=key;chevron.setAttribute('aria-hidden','true');
-  toggle.append(chevron,node('strong',folder||'Unassigned folder'),node('span',`${group.length} ${group.length===1?'file':'files'}`,'release-count'));name.append(toggle);
+  toggle.append(chevron,node('strong',folder||'Unassigned folder'),node('span',`${group.length} ${group.length===1?'file':'files'}`,'release-count'));
+  const titleRow=node('div','','organizer-release-heading');titleRow.append(toggle);
+  let previewButton=null;
+  if(folder)titleRow.append(OrganizerGallery.attach(current.id,folder,current.creator+' · '+folder,JSON.stringify([current.collage_coverage?.[folder],planJob()?.collage_coverage?.[folder]]),data=>{if(previewButton)previewButton.hidden=!!(data.collages?.length||data.has_images||data.no_release);if(data.has_images&&!data.no_release)showAvailableReleaseImages([summary,...details])}));
+  name.append(titleRow);
   for(const [index,row] of details.entries()){row.id=`release-file-${shownMonths.size}-${index}`;row.classList.add('release-file')}
   toggle.setAttribute('aria-controls',details.map(row=>row.id).join(' '));
   const expand=open=>{toggle.setAttribute('aria-expanded',String(open));chevron.textContent=open?'▼':'▶';for(const row of details)row.hidden=!open};
-  expand(expandedReleases.has(key)||(!completeFolders.has(folder)&&!collapsedReleases.has(key)));toggles.set(key,toggle);
+  expand(expandedReleases.has(key));toggles.set(key,toggle);
   toggle.onclick=()=>{const open=toggle.getAttribute('aria-expanded')!=='true';if(open){expandedReleases.add(key);collapsedReleases.delete(key)}else{expandedReleases.delete(key);collapsedReleases.add(key)}expand(open);rememberView()};
   const total=group.reduce((sum,file)=>sum+file.size,0),originals=new Map();let exact=true;
   for(const file of group){
    const sources=file.storage_managed&&file.storage_origins?.length?file.storage_origins:[{filename:file.telegram_name||file.filename,size:telegramBytes(file)}];
    for(const source of sources){if(!Number.isSafeInteger(source.size)){exact=false;continue}originals.set(JSON.stringify([source.filename,source.size]),source.size)}
   }
-  const localSize=node('td',exactBytes(total),'size-cell'),telegramSize=node('td',exact?exactBytes([...originals.values()].reduce((a,b)=>a+b,0)):'—','size-cell');
+  const sizes=group.map(sizeStatus),sizesFit=sizes.every(s=>s.kind==='ok'),sizeDiffers=sizes.some(s=>s.symbol==='≠');
+  const size=statusCell({kind:sizesFit?'ok':sizeDiffers?'warning':'unknown',symbol:sizesFit?'✓':sizeDiffers?'≠':'?',text:(sizesFit?'All file sizes match.':sizeDiffers?'Some file sizes differ.':'Some sizes cannot be compared.')+'\nLocal total: '+exactBytes(total)+'\nTelegram total: '+(exact?exactBytes([...originals.values()].reduce((a,b)=>a+b,0)):'Unknown')+(sizesFit?'':'\n'+group.filter((f,i)=>sizes[i].kind!=='ok').map(f=>f.filename+'\n'+sizeStatus(f).text).join('\n'))});
   const images=new Map(group.map(file=>[imageGroup(file),imageResult(file)]));
-  const count=[...images.values()].reduce((sum,result)=>sum+(result.image_count||0),0),warnings=group.some(file=>imageResult(file).image_status==='complete_with_warnings');
-  const actionCell=node('td',''),match=node('td',''),history=node('td',`${group.filter(recorded).length} / ${group.length} recorded`),button=node('button','','folder-apply');
+  const noRelease=group.every(f=>f.no_release);
+  const actionCell=node('td',''),history=historyCell(group),button=node('button','','folder-apply');
   const job=planJob(),result=folderResults[folder],resumeThis=job?.release_folder===folder&&(['stopped','failed','interrupted'].includes(job.state)||(job.state==='completed'&&(job.releases_review||job.collage_failed)));
   const pendingSame=job&&['stopped','failed','interrupted'].includes(job.state),finishedAll=job?.state==='completed'&&!job.release_folder;
-  const eligible=group.some(f=>archiveFile(f)&&applicable(f)&&(toMove(f)||!recorded(f)||(el('extract-images').checked&&!imageResult(f).image_status)||((f.storage_conversion_planned||f.storage_rename_planned)&&f.outcome?.storage_state!=='complete')||el('create-collages').checked))||(current.collage_name_plan?.[folder]?.length>0);
-  button.type='button';button.textContent=resumeThis?'Resume folder':result?.state==='complete'?'Applied':result?'Preview again':eligible?'Apply folder':'No pending work';
+  const eligible=group.some(f=>archiveFile(f)&&applicable(f)&&(toMove(f)||!recorded(f)||(el('extract-images').checked&&!imageResult(f).image_status)||((f.storage_conversion_planned||f.storage_rename_planned)&&f.outcome?.storage_state!=='complete')||(el('create-collages').checked&&!noRelease)))||(current.collage_name_plan?.[folder]?.length>0);
+  button.type='button';button.textContent=resumeThis?'Resume folder':result?.state==='complete'?'Processed':result?'Preview again':eligible?'Process folder':'No pending work';
   button.disabled=!current.supports_folder_apply||!ready||actionPending||active()||!sameChoice(current)||(!resumeThis&&(current.state!=='completed'||!folder||!eligible||!!result||pendingSame||finishedAll||!group.filter(applicable).every(f=>f.identity||f.version_download)));
   button.onclick=()=>resumeThis?action('/api/organizer/resume',{job_id:job.id,create_collages:el('create-collages').checked}):action('/api/organizer/apply',{plan_id:current.id,release_folder:folder,extract_images:el('extract-images').checked,create_collages:el('create-collages').checked});
-  actionCell.append(button);match.append(node('span',`${group.filter(f=>f.telegram_status==='matched').length} / ${group.length} matched`,'badge '+(group.every(f=>f.telegram_status==='matched')?'matched':'review')));
-  if(count)history.append(node('small',count+' images'));
-  if(warnings)history.append(node('small','Image warnings','review'));
-  summary.append(name,actionCell,localSize,telegramSize,match,history);rows.append(summary,...details);
+  actionCell.append(button);
+  const folderRepairs=(job?.repair_files||[]).filter(f=>f.release_folder===folder);
+  if(folderRepairs.length&&(['stopped','failed','interrupted'].includes(job.state)||(job.state==='completed'&&(job.releases_review||job.collage_failed)))){
+   const repair=node('button','Download missing/incomplete parts & retry','primary folder-repair');repair.type='button';
+   repair.style.cssText='display:block;margin-top:8px';repair.disabled=!ready||actionPending||active()||!sameChoice(current);
+   repair.title=folderRepairs.map(f=>f.filename).join('\n')+'\nRepairs the saved organization job, including any other listed missing parts. Incomplete originals are backed up locally.';
+   repair.onclick=()=>action('/api/organizer/repair',{job_id:job.id,create_collages:el('resume-collages').checked});actionCell.append(repair);
+  }
+  if(folder){previewButton=node('button','Get images from Telegram','telegram-preview-action');previewButton.type='button';previewButton.hidden=true;previewButton.style.cssText='display:block;margin-top:8px;font-size:12px;padding:7px 10px';previewButton.disabled=previewRunning();previewButton.onclick=()=>TelegramPreview.open(current.id,folder,current.creator);actionCell.append(previewButton)}
+  summary.append(name,actionCell,size,statusCell(matchStatus(group)),imageStatusCell(noRelease?{kind:'unknown',symbol:'—',text:'Telegram marks this month as No Release. Images and collages are not required.'}:imagesStatus([...images.values()])),history);rows.append(summary,...details);
  }
  el('rows').replaceChildren(rows);
  if(focusedRelease)toggles.get(focusedRelease)?.focus({preventScroll:true});
- el('warnings').replaceChildren();for(const warning of current.warnings||[])el('warnings').append(node('li',warning));
+ el('warnings').replaceChildren();for(const warning of current.warnings||[])el('warnings').append(node('li',collageMessage(warning)));
  el('scan-notes').hidden=!(current.warnings||[]).length;
 }
 async function refresh(){
@@ -271,14 +316,14 @@ function renderApplication(){
  el('repair-hint').textContent=repairFiles.map(f=>f.filename+' · '+(f.bytes_total/1e9).toFixed(2)+' GB').join(' · ')+' · Incomplete originals are backed up locally before replacement.';
  const fresh=available.every(f=>f.identity||f.version_download),matchesChoice=sameChoice(current);
  const extract=el('extract-images').checked,createCollages=el('create-collages').checked,savedImages=available.filter(f=>f.image_status).length;
- const remaining=available.filter(f=>['move','duplicate'].includes(f.action)||!f.already_recorded||(extract&&!f.image_status)||f.storage_conversion_planned||f.storage_rename_planned||createCollages);
+ const remaining=available.filter(f=>['move','duplicate'].includes(f.action)||!f.already_recorded||(extract&&!f.image_status)||f.storage_conversion_planned||f.storage_rename_planned||(createCollages&&!f.no_release));
  const pendingThisPlan=!!pending&&job.plan_id===current.id;
  const collageRenames=Object.entries(current.collage_name_plan||{}).flatMap(([month,rows])=>rows.map(r=>({...r,month})));
  el('collage-name-details').hidden=!collageRenames.length;el('collage-name-summary').textContent=collageRenames.length+' collage filenames to update';
  el('collage-name-list').replaceChildren(...collageRenames.map(r=>node('li',r.error||r.filename+' → '+r.target)));
  const applied=planJob()?.state==='completed'&&!planJob()?.release_folder;
  el('apply-controls').hidden=el('preview-results').hidden||current.state!=='completed'||!available.length||!matchesChoice||pendingThisPlan||running||applied;
- el('apply').textContent=remaining.length||collageRenames.length?'Apply all remaining folders':'Already complete';
+ el('apply').textContent=remaining.length||collageRenames.length?'Process all remaining folders':'Already complete';
  el('apply').disabled=!ready||actionPending||active()||current.state!=='completed'||(!remaining.length&&!collageRenames.length)||!fresh||!matchesChoice||pendingThisPlan||applied;
  el('extract-images').disabled=running||actionPending;
  el('create-collages').disabled=running||actionPending;
@@ -289,12 +334,13 @@ function renderApplication(){
  el('resume').hidden=!pending&&!review;el('resume').disabled=active()||actionPending;
  el('resume').textContent=review?'Retry skipped releases':'Resume organization';
  el('resume-collages-label').hidden=el('resume').hidden;el('resume-collages').disabled=running||actionPending;
+ el('resume-options').hidden=el('resume').hidden;
  if(job&&el('resume-collages').dataset.job!==job.id){el('resume-collages').dataset.job=job.id;el('resume-collages').checked=job.create_collages===true;}
  el('organization-actions').hidden=el('repair').hidden&&el('resume').hidden;
  if(!job)return;
  el('image-warning-details').hidden=!job.warnings?.length;
  el('image-warning-summary').textContent=`Warnings (${job.warnings?.length||0})`;
- el('image-warnings').replaceChildren(...(job.warnings||[]).map(warning=>node('li',warning)));
+ el('image-warnings').replaceChildren(...(job.warnings||[]).map(warning=>node('li',collageMessage(warning))));
  el('application-title').textContent=`${job.creator} · ${running?'Organizing folders':job.state==='completed'?'Organization complete with warnings':'Organization paused'}`;
  const imagePhase=running&&(job.phase==='extracting'||job.phase==='images'||String(job.phase).startsWith('collage_'));
  const activeFile=(job.files||[]).find(file=>file.image_group===job.current_release);
@@ -338,6 +384,7 @@ el('extract-images').onchange=render;
 el('create-collages').onchange=render;
 el('preview').onclick=async()=>{
  const choice={dry_run:true,topic_url:el('artist').value,creator_folder:el('folder').value};
+ expandedReleases.clear();collapsedReleases.clear();tableSignature='';
  previewPending=true;previewPlanId=null;previewChoice=choiceKey();followingJobId=null;
  const succeeded=await action('/api/organizer/preview',choice);
  if(succeeded)previewPlanId=current.id;

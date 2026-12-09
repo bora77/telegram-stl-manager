@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import re
 from contextlib import contextmanager
+from collections import Counter
 from app.source_scope import load_source
 from app.release_images import image_warnings as actual_image_warnings
 
@@ -127,10 +128,45 @@ class DownloadHistory:
             return {'images':images,'warnings':warnings,'state':'complete_with_warnings' if warnings else 'complete',
                     'completed_at':saved[0]['images_extracted_at'] or saved[0]['completed_at']}
 
-    def record_image_extraction(self, topic, records, images, destination, *, warnings=()):
+    def verified_image_aliases(self,saved,images,destination,check=lambda:None):
+        """Keep the established names only when both full image sets verify."""
+        previous=saved['images']
+        def signature(items):
+            result=[]
+            for item in items:
+                if not isinstance(item,dict) or type(item.get('size')) is not int or item['size']<0 or not isinstance(item.get('sha256'),str) or not re.fullmatch('[a-f0-9]{64}',item['sha256']):
+                    raise ValueError('Extraction differs from the saved completed result; image content receipts are incomplete.')
+                result.append((item['size'],item['sha256']))
+            return Counter(result)
+        if signature(previous)!=signature(images):raise ValueError('Extraction image contents differ from the saved completed result.')
+        from app.file_delivery import digest
+        from app.processing_verification import identity
+        base=Path(destination);seen={}
+        for item in previous+images:
+            check();name=item.get('path')
+            if not isinstance(name,str) or not name or Path(name).name!=name or name in ('.','..'):raise ValueError('Unsafe image receipt path.')
+            path=base/name
+            if any(p.is_symlink() for p in (path,*path.parents)):raise ValueError('Saved image path contains a symbolic link.')
+            content=(item['size'],item['sha256'])
+            if str(path) in seen:
+                if seen[str(path)]!=content:raise ValueError('Conflicting content receipts for the same image path.')
+                continue
+            before=identity(path)
+            if not path.is_file() or before[2]!=item['size'] or digest(path)!=item['sha256'] or identity(path)!=before:
+                raise ValueError('A saved release image is missing or changed; image aliases were not reconciled.')
+            seen[str(path)]=content
+        return previous
+
+    def record_image_extraction(self, topic, records, images, destination, *, warnings=(),check=lambda:None):
         """Called only after every extracted image has been delivered and verified."""
         identity,archives,destination=self.image_identity(topic,records,destination)
         warnings=actual_image_warnings(warnings)
+        saved=self.image_extraction(topic,records,destination)
+        if saved and saved['images']!=images:
+            if saved['warnings']!=list(warnings):raise ValueError('Extraction warnings differ from the saved completed result.')
+            # Verify outside the database write transaction: slow NAS/worker
+            # reads must not hold SQLite's write lock.
+            images=self.verified_image_aliases(saved,images,destination,check)
         state='complete_with_warnings' if warnings else 'complete'
         manifest=json.dumps(images);warning_json=json.dumps(list(warnings))
         with self.connect() as db:

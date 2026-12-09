@@ -12,6 +12,7 @@ import math
 from datetime import datetime,timezone
 from app.collage_sets import read as read_set
 from app.file_delivery import mount_identity,DeliveryError
+from app.no_release import placeholder
 
 
 def rows(path,sql):
@@ -52,7 +53,8 @@ class HistoryView:
             key=hashlib.sha256(json.dumps([str(directory) if directory else artist,label]).encode()).hexdigest()
             relative=directory.relative_to(base).parts if directory else ()
             artist_key=relative[0].casefold() if relative else artist.strip().casefold()
-            group=groups.setdefault(key,{'id':key,'artist':artist,'artist_key':artist_key,'release':label,'directory':str(directory) if directory else None,'sources':set(),'files':{},'completed_at':0,'completed_by_source':{}})
+            group=groups.setdefault(key,{'id':key,'artist':artist,'artist_key':artist_key,'release':label,'directory':str(directory) if directory else None,'sources':set(),'files':{},'completed_at':0,'completed_by_source':{},'no_release':True})
+            group['no_release']=group['no_release'] and placeholder(filename)
             finished=completion_time(completed)
             group['sources'].add(source);group['completed_at']=max(group['completed_at'],finished)
             group['completed_by_source'][source]=max(group['completed_by_source'].get(source,0),finished)
@@ -124,7 +126,7 @@ class HistoryView:
             key=hashlib.sha256(str(path.relative_to(base)).encode()).hexdigest()
             with self.lock:self.images[key]=(str(base),str(path))
             images.append({'id':key,'name':path.stem,'url':'/api/history/image?id='+key})
-        return images,'' if images else 'No saved collage'
+        return images,'' if images else 'No release this month' if group.get('no_release') else 'No saved collage'
 
     def view(self,query):
         page=max(0,int(query.get('page',['0'])[0]));search=query.get('q',[''])[0].strip().casefold();month=query.get('month',[''])[0];source=query.get('source',[''])[0]
@@ -173,3 +175,25 @@ class HistoryView:
         mime={'.jpg':'image/jpeg','.jpeg':'image/jpeg','.png':'image/png','.webp':'image/webp'}.get(path.suffix.lower())
         if not mime or len(data)>32*1024**2:raise ValueError('Invalid collage image.')
         return data,mime
+
+    def organizer_gallery(self,plan_id,release):
+        plan=json.loads((self.store.root/'data/organizer-plan.json').read_text())
+        if not plan_id or plan.get('id')!=plan_id:raise ValueError('Organizer preview changed; refresh the page.')
+        allowed=set()
+        for item in plan.get('files',[]):
+            target=item.get('release_directory')
+            if not target:
+                destination=item.get('destination') or ''
+                target=destination.split('/')[0] if '/' in destination else item.get('month')
+            if target:allowed.add(target)
+        if release not in allowed:raise ValueError('Choose a release from the current organizer preview.')
+        base=Path(self.store.config()['download_directory']).absolute()
+        if Path(plan['base']).absolute()!=base:raise ValueError('Storage setting changed; refresh the organizer.')
+        mount_identity(base)
+        group={'artist':plan['creator'],'release':release,'directory':str(base/plan['creator_folder']/release)}
+        images,message=self.gallery(group,base)
+        from app.mmf_release_prepare import has_release_images
+        from app.no_release import release_is_empty
+        has_images=has_release_images(self.safe_file(base/plan['creator_folder']/release/'release_images',base))
+        empty=release_is_empty(plan,release)
+        return {'collages':images,'message':'No release this month' if empty else message,'has_images':has_images,'no_release':empty}

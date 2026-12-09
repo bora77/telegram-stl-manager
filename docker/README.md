@@ -219,3 +219,10 @@ is separate from the maintainer's private TODO.
 See `support/app/README.md`, `INSTALL.md` and `AI-INSTALL-PROMPT.md` for account setup,
 release workflows and AI-assisted installation. Read `support/app/USAGE-NOTICE.md`
 for the required acknowledgment. macOS/ARM64 has not been verified on native hardware.
+
+Use the full Docker update launcher for upload-verification fixes. It rebuilds
+the custom Telegram CLI, including sent-message receipts; copying only Python
+files into an old container will not update that native component.
+The same applies to the organizer's on-demand **Get images from Telegram** picker:
+use the full updated image for preview-media support. No desktop browser or
+screenshot service is required; the user selects images before they are saved.

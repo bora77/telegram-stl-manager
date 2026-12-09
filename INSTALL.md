@@ -233,6 +233,11 @@ If the owner specifies a release tag, check it out before continuing and run
 The repository supplies the **already modified** `.tools/tdl-stl/src` and
 `.tools/tdl-stl/gotd` trees, directly or through pinned submodules, plus
 `tools/build-tdl.sh`. Preserve their module/workspace lockfiles and licenses.
+Rebuild this CLI when updating a source checkout: upload delivery receipts are
+produced by the native binary, so updating Python alone does not enable them.
+The on-demand **Get images from Telegram** picker also requires the matching
+custom CLI's preview-media support. It uses the existing Telegram account and
+Pillow/ZIP tools; no browser automation, screenshot tool or new account is needed.
 If using submodules, their commits must include our modifications. Do not apply
 the included patches again to already patched sources.
 

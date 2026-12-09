@@ -1,5 +1,16 @@
 # Version history
 
+## 0.2.25
+
+- Repair missing or incomplete archive parts directly from the affected organizer release row, as well as the job panel.
+- Show organizer collage thumbnails and compact matching indicators; keep release details collapsed during previews and group processing controls together.
+- Retrieve release pictures from Telegram on demand when archives contain no images, with previews, Select all and explicit image selection.
+- Recognize intentional No Release placeholders and preserve image extraction records when archives are renamed.
+- Improve release upload confirmation and Welcome Pack addendum handling; default to bot release after a successful upload to your release channel.
+- Show the latest four versions first, with older history available to expand.
+
+Update using the Windows in-app updater or your Docker platform's update launcher. Finish active tasks before updating. Existing settings, sessions and download history are retained.
+
 ## 0.2.24
 
 - Show a compact recent-download history beneath each queue: downloads from the last 30 days, newest first, with artist, release and size beside a collage thumbnail.

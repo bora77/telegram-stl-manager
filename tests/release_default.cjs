@@ -1,0 +1,12 @@
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const source=fs.readFileSync('web/mmf-view.js','utf8');
+const pack={id:'package',channel_uploaded:true},prep={keys:['A'],packages:[pack]};
+const context=vm.createContext({data:{preparations:{release:prep}}});
+vm.runInContext(source.slice(source.indexOf('function defaultReleaseMode('),source.indexOf('function releaseModal(')),context);
+const mode=items=>vm.runInContext(`defaultReleaseMode({key:'release',items:${JSON.stringify(items)}})`,context);
+assert.equal(mode([{key:'A'}]),'bot');
+assert.equal(mode([{key:'A'},{key:'new'}]),'pad');
+prep.pending='New addendum';assert.equal(mode([{key:'A'}]),'pad');delete prep.pending;
+pack.channel_uploaded=false;assert.equal(mode([{key:'A'}]),'pad');
+assert.equal(vm.runInContext("defaultReleaseMode({key:'release',items:[{key:'new'}]},{id:'chosen-old-package',channel_uploaded:true})",context),'bot');
+console.log('Passed: channel upload defaults to bot; fresh releases/addenda default to channel; explicit package respected.');

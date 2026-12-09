@@ -539,6 +539,21 @@ previous/next controls. History remains recorded when files move or storage is
 offline; images are shown only when their saved release folder is accessible.
 The collage preview supports zoom buttons, mouse-wheel or touch-pinch zoom,
 dragging to pan, and Fit to reset. Keyboard +/− zoom and 0 resets the view.
+Organizer release-folder rows show the same collage thumbnail and preview.
+Thumbnails load only for visible rows; this does not rescan archive contents.
+Release folders start collapsed. An explicitly matched **No Release** placeholder
+counts as intentional: images and collages are not required for that month.
+Absent files alone never imply an intentional empty release. Renaming a managed
+archive reuses its original image records; filename-only image aliases are accepted
+only after their complete contents have been verified as identical.
+
+If extracted pictures are missing, click **Get images from Telegram** on that
+organizer release row. This is on demand only: it reads that creator's configured
+topic, loads relevant preview photos or small render ZIPs, and lets you select
+the correct images. Caption/album links are distinguished from nearby-post
+suggestions. **Save selected images** adds them to `release_images`, preserving
+existing collages and drafts; **Open collage editor** opens the same release.
+No Telegram window, screenshot capture or AI is required.
 
 MMF and Gumroad share this workflow:
 
@@ -818,10 +833,21 @@ without AI; settings are remembered locally.
 
 **Uploading is not the same as publishing.**
 
+Upload verification uses Telegram's returned message ID, destination, caption and
+media size, and records the actual delivered filename. This avoids false failures
+when Telegram adjusts a filename; forwarding reuses that verified remote name.
+
 If you publish manually from your release channel, click **Confirm released**
 beneath the prepared archive. The confirmation modal records publication
 immediately. If the entire release was made outside this tool, use
 **Make release → Just mark as finished** instead.
+
+After a package has uploaded successfully to your release channel, opening its
+release dialog defaults to **Release through a bot**. You can still change the
+action before submitting. New releases and addenda keep their own delivery status.
+Welcome Pack and Loyalty releases follow the bot's category prompt: the app uses
+Append when offered, or the matching category's direct upload prompt. A local
+addendum number does not require the bot to offer an Append button.
 
 After confirmed publication of a prepared package, cleanup verifies and removes
 its unchanged source archives. It keeps the final release archive, collage,

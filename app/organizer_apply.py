@@ -40,6 +40,18 @@ def normalize_image_results(job):
         group['image_warnings']=image_warnings(group['image_warnings'])
         if group.get('image_status')=='complete_with_warnings' and not group['image_warnings']:
             group['image_status']='complete'
+    from app.no_release import release_is_empty,MESSAGE
+    ignored=set()
+    for folder,result in job.get('collage_results',{}).items():
+        groups=[g for g in job.get('groups',[]) if (g.get('release_directory') or g['month'])==folder]
+        if result.get('state')=='no_images' and groups and all(g['state']=='completed' for g in groups) and release_is_empty(job,folder):
+            result.update(state='not_applicable',message=MESSAGE);ignored.add(folder)
+            job.setdefault('collage_coverage',{})[folder]={'state':'not_applicable','count':0}
+    if ignored:
+        job['collage_warnings']=[w for w in job.get('collage_warnings',[]) if not any(w.startswith(folder+': ') for folder in ignored)]
+        count=sum(r.get('state')=='no_images' for r in job['collage_results'].values())
+        job.setdefault('collage_summary',{})['no_images']=count
+        job['message']=re.sub(r'\d+ without images',str(count)+' without images',job.get('message',''))
     if job.get('state')=='completed':
         count=sum(len(group.get('image_warnings',[])) for group in job.get('groups',[]))
         suffix=' image warning(s); recoverable images were kept and original archives remain intact.'
@@ -67,7 +79,9 @@ def application_status(store):
     for group in job.get('groups',[]):folders.setdefault(group.get('release_directory') or group['month'],[]).append(group)
     result.update(folder_total=len(folders),folder_done=sum(all(g['state']=='completed' for g in groups) for groups in folders.values()),
                   folder_review=sum(all(g['state'] in ('completed','needs_review') for g in groups) and any(g['state']=='needs_review' for g in groups) for groups in folders.values()))
+    repair_folders={g['key']:g.get('release_directory') or g['month'] for g in job.get('groups',[])}
     result['repair_files']=[{'filename':r['item']['filename'],'bytes_total':r['item']['bytes_total'],
+                             'release_folder':repair_folders[r['group']],
                              'local_bytes':r['original']['identity']['size'] if r['original'] else None} for r in candidates(job,plan)]
     result['warnings']=[group['key']+' · '+warning for group in job.get('groups',[]) for warning in group.get('image_warnings',[])]
     result['warnings'] += [group['key']+' · '+group['error'] for group in job.get('groups',[]) if group.get('error')]
@@ -522,7 +536,9 @@ class ApplyWorker:
     def images(self, group, pinned, work, *, locations=None):
         if not self.job['extract_images']:return None
         destination=pinned.path/group.get('release_directory',group['month'])/'release_images'
-        saved=self.store.history.image_extraction(self.job['topic_url'],group['records'],destination)
+        origins=group.get('storage_origins') if group.get('storage_only') else None
+        saved=self.store.history.image_extraction(self.job['topic_url'],origins or group['records'],destination)
+        if not saved and origins:saved=self.store.history.image_extraction(self.job['topic_url'],group['records'],destination)
         if saved:
             self.image_begin(group.get('release_directory',group['month']),['analyze','render'])
             group.update(images=saved['images'],image_warnings=saved['warnings'],image_status=saved['state'],
@@ -594,10 +610,10 @@ class ApplyWorker:
                 delivered+=entry['size']
         self.image_advance('save',1,1)
         saved=self.store.history.record_image_extraction(self.job['topic_url'],group['records'],images,destination,
-                                                        warnings=group.get('image_warnings',[]))
-        group.update(image_status=saved['state'],images_extracted_at=saved['completed_at'])
+                                                        warnings=group.get('image_warnings',[]),check=self.check)
+        group.update(images=saved['images'],image_status=saved['state'],images_extracted_at=saved['completed_at'])
         self.save()
-        return images
+        return saved['images']
 
     @remote_checks
     def execute(self):
@@ -626,7 +642,9 @@ class ApplyWorker:
                             if group.get('storage_error'):raise ValueError(group['storage_error'])
                             for record in group['records']:pinned.locate(record)
                             images=self.images(group,pinned,work)
-                            if images is not None:self.store.history.record_image_extraction(self.job['topic_url'],group['storage_origins'],images,pinned.path/group.get('release_directory',group['month'])/'release_images',warnings=group.get('image_warnings',[]))
+                            if images is not None:
+                                saved=self.store.history.record_image_extraction(self.job['topic_url'],group['storage_origins'],images,pinned.path/group.get('release_directory',group['month'])/'release_images',warnings=group.get('image_warnings',[]),check=self.check)
+                                images=saved['images'];group['images']=images
                         elif group.get('version'):
                             from app.organizer_versions import apply
                             images=apply(self,group,pinned,work)

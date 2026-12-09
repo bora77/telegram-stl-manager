@@ -87,6 +87,12 @@ func runSTLRequest(ctx context.Context, c *telegram.Client, kv storage.Storage, 
 	var topic, after int
 	var o stl.Options
 	switch request.Args[0] {
+	case "preview-media":
+		f.IntVar(&o.Topic, "topic", 0, "")
+		f.IntVar(&o.Message, "message", 0, "")
+		f.Int64Var(&o.DocumentID, "media-id", 0, "")
+		f.StringVar(&output, "output", "", "")
+		f.StringVar(&events, "receipt", "", "")
 	case "release-bot":
 		f.StringVar(&destination, "chat", "", "")
 		f.StringVar(&botAction, "action", "", "")
@@ -142,6 +148,8 @@ func runSTLRequest(ctx context.Context, c *telegram.Client, kv storage.Storage, 
 		return fmt.Errorf("unexpected Telegram arguments")
 	}
 	switch request.Args[0] {
+	case "preview-media":
+		return stl.DownloadPreview(ctx, c, kv, source, o.Topic, o.Message, o.DocumentID, output, events)
 	case "release-bot":
 		return stl.ReleaseBot(ctx, c, kv, destination, botAction, botValue, forwardID, output)
 	case "account":

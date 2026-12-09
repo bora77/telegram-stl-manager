@@ -6,8 +6,10 @@ import (
 	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/telegram/message"
 	"github.com/gotd/td/telegram/message/styling"
+	"github.com/gotd/td/telegram/message/unpack"
 	"github.com/gotd/td/telegram/peers"
 	"github.com/gotd/td/telegram/uploader"
+	"github.com/gotd/td/tg"
 	"github.com/iyear/tdl/core/storage"
 	"github.com/iyear/tdl/core/util/tutil"
 	"os"
@@ -64,10 +66,25 @@ func SendReleaseFile(ctx context.Context, c *telegram.Client, kv storage.Storage
 		return err
 	}
 	sender := message.NewSender(c.API()).To(peer.InputPeer())
+	var result tg.UpdatesClass
 	if photo {
-		_, err = sender.Media(ctx, message.UploadedPhoto(uploaded, styling.Plain(caption)))
+		result, err = sender.Media(ctx, message.UploadedPhoto(uploaded, styling.Plain(caption)))
 	} else {
-		_, err = sender.Media(ctx, message.UploadedDocument(uploaded, styling.Plain(caption)).Filename(filepath.Base(path)).MIME("application/x-7z-compressed"))
+		result, err = sender.Media(ctx, message.UploadedDocument(uploaded, styling.Plain(caption)).Filename(filepath.Base(path)).MIME("application/x-7z-compressed"))
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	return writeReleaseReceipt(progress, result, info.Size())
+}
+
+func writeReleaseReceipt(path string, result tg.UpdatesClass, size int64) error {
+	id, err := unpack.MessageID(result, nil)
+	if err != nil {
+		return fmt.Errorf("file sent but message receipt unavailable: %w", err)
+	}
+	if id <= 0 {
+		return fmt.Errorf("file sent but message receipt has invalid ID")
+	}
+	return WriteJSON(path, map[string]any{"uploaded": size, "total": size, "speed_mbps": 0, "sent_message_id": id})
 }

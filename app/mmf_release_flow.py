@@ -202,23 +202,26 @@ class BotConversation:
             if not re.fullmatch(r'20\d{2}-(0[1-9]|1[0-2])',month or ''):raise ValueError('An addendum needs the original release month.')
             self.click('Monthly');self.click(month[:4]);self.click(calendar.month_name[int(month[5:])])
         suffix=eve_suffix(self.choice)
-        if loyalty:
+        if loyalty or welcome:
             expected=creator+' - '+suffix
-            def loyalty_target(m):
+            def category_target(m):
                 text=m['raw'].get('Message','')
-                return ('A release for '+expected+' already exists.') in text or (('Upload a release for '+creator) in text and expected in text)
-            menu=self.wait(loyalty_target,'Waiting for the loyalty release: '+expected)
+                return ('A release for '+expected+' already exists.') in text or (('Upload a release for '+creator) in text and bool(re.search(re.escape(expected)+r'\s*$',text)))
+            # Persistent categories can offer a direct upload even when the
+            # local package is an addendum. Follow the exact category response;
+            # local package numbering does not determine the bot's menu state.
+            menu=self.wait(category_target,'Waiting for the '+category+' release: '+expected)
             if ('A release for '+expected+' already exists.') in menu['raw'].get('Message',''):
                 buttons=[b for b in self.buttons(menu) if b.get('Text')=='Append to release']
-                if len(buttons)!=1:raise ValueError('The loyalty release has no unambiguous Append to release button.')
+                if len(buttons)!=1:raise ValueError('The '+category+' release has no unambiguous Append to release button.')
                 self.checkpoint();self.command('callback',buttons[0]['Data'],menu['id'])
-                self.wait(lambda m:('Upload additional files for '+creator+' ') in m['raw'].get('Message','') and expected in m['raw'].get('Message',''),'Waiting for the loyalty addendum upload prompt: '+expected)
+                self.wait(lambda m:('Upload additional files for '+creator+' ') in m['raw'].get('Message','') and expected in m['raw'].get('Message',''),'Waiting for the '+category+' addendum upload prompt: '+expected)
             return
         if append:
             expected=creator+' - '+suffix
             def existing(m):
                 text=m['raw'].get('Message','')
-                if ('Upload a release for '+creator) in text:raise ValueError('Eve has no existing release for this addendum. No files were forwarded.')
+                if ('Upload a release for '+creator) in text and re.search(re.escape(expected)+r'\s*$',text):raise ValueError('Eve has no existing release for this addendum. No files were forwarded.')
                 return ('A release for '+expected+' already exists.') in text
             menu=self.wait(existing,'Waiting for the existing release: '+expected)
             buttons=[b for b in self.buttons(menu) if b.get('Text')=='Append to release']

@@ -124,6 +124,12 @@ def preparation_status(manager):
             summary.setdefault('packages',[]).append({'id':plan['id'],'title':plan['title'],'published':bool(plan.get('publication')),'upload':({k:last.get(k) for k in ('id','state','message','bytes','total','speed_mbps','current','queue_position','can_finish')}|{'files':[{k:f.get(k) for k in ('name','size','uploaded','state')} for f in last.get('files',[])]}) if last else None,'attempted':bool(last),'upload_state':last.get('state') if last else None,'upload_message':last.get('message','Test upload '+last.get('state','')) if last else ''})
             summary.update(number=plan['number'],title=plan['title'],directory=plan['directory'])
             summary['packages'][-1]['source_cleanup']=plan.get('source_cleanup')
+            # Use saved delivery history, not a NAS scan, for the dialog default.
+            # A later failed bot attempt must not hide a successful channel upload.
+            summary['packages'][-1]['channel_uploaded']=any(
+                r.get('preparation_id')==plan['id'] and r['state']=='complete'
+                and not r.get('storage_only') and r.get('delivery',{}).get('mode','pad')=='pad'
+                for r in uploads['attempts'])
             summary['packages'][-1]['storage']=plan.get('storage')
             storage_job=next((r for r in uploads['attempts'] if r.get('storage_only') and r['preparation_id']==plan['id'] and r['state']=='queued'),None)
             if storage_job:summary['packages'][-1]['storage']={**(plan.get('storage') or {}),'state':'queued','task_id':storage_job['id'],'message':storage_job['message']}

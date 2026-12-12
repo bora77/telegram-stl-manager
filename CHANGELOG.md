@@ -1,5 +1,16 @@
 # Version history
 
+## 0.2.27
+
+- Fix repeated standalone PDFs being treated as missing archive parts. Resume reuses verified staged downloads while multipart archives retain completeness checks.
+- Show only actual downloads in the recent-download history. Organizing existing files still records them for duplicate prevention.
+- Offer standalone archive replacement from Organizer, preserving the existing file in a local backup before replacement.
+- Suggest matches when filenames differ only by an artist prefix and sizes agree. Require confirmation before processing and recording the match.
+- Label unmatched files as No Telegram match or Not recorded, with Review files controls in affected release rows.
+- Keep changing organizer operation details below the stable overall-progress display.
+
+Update using the Windows in-app updater or your Docker platform's update launcher. Finish active tasks before updating. Existing settings, sessions and download history are retained.
+
 ## 0.2.26
 
 - Keep organizer progress steady while work runs: changing operation messages appear in the details panel instead of popping in and out above the overall percentage.

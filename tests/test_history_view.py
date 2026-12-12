@@ -30,8 +30,16 @@ class HistoryTests(unittest.TestCase):
         self.record();self.record(2,state='failed');self.record(3,artist='Other',origin='organizer')
         with patch('app.history_view.mount_identity',side_effect=DeliveryError('offline')):
             result=self.view.view({})
-        self.assertEqual(result['total'],2);self.assertFalse(result['storage_available'])
-        self.assertEqual([g['sources'] for g in result['groups']],[['Telegram'],['Organizer']])
+        self.assertEqual(result['total'],1);self.assertFalse(result['storage_available'])
+        self.assertEqual([g['sources'] for g in result['groups']],[['Telegram']])
+        with self.store.history.connect() as db:
+            self.assertEqual(db.execute("SELECT state FROM downloads WHERE source_message_id=3").fetchone()[0],'downloaded')
+
+    def test_organizing_old_download_does_not_make_it_recent(self):
+        self.record();self.record(2,origin='organizer')
+        with self.store.history.connect() as db:
+            db.execute("UPDATE downloads SET completed_at='2025-01-01 12:00:00' WHERE source_message_id=1")
+        self.assertEqual(self.view.view({'source':['Telegram']})['total'],0)
 
     def test_visible_collages_and_modal_image_are_read_only(self):
         directory=self.record();directory.mkdir(parents=True)

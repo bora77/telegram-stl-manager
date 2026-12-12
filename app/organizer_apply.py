@@ -307,7 +307,7 @@ def regroup_saved_volumes(job):
             directories={str(PurePosixPath(r['destination']).parent) for r in group['records']}
             if len(directories)!=1:raise ValueError('Saved archive parts have inconsistent destination folders. Run a fresh preview.')
             group['release_directory']=directories.pop();changed=True
-        keys = {group['key']} if group.get('storage_only') or group.get('storage',{}).get('committed') else {record['month'] + '/' + volume_key(record['filename'])[0] for record in group['records']}
+        keys = {group['key']} if group.get('storage_only') or group.get('storage',{}).get('committed') or (group.get('repairs') and not group['records']) else {record['month'] + '/' + volume_key(record['filename'])[0] for record in group['records']}
         if len(keys) != 1:raise ValueError('Saved release has inconsistent archive parts; review required.')
         key = keys.pop()
         buckets.setdefault(key, []).append((index, group))
@@ -442,7 +442,7 @@ def start_application(store, payload, resume=False, repair=False):
             if 'release_folder' in payload and (not isinstance(folder,str) or not safe_filename(folder)):
                 raise ValueError('Choose a release folder from this preview.')
             results=plan.get('folder_results',{})
-            if folder is not None and folder in results:
+            if folder is not None and folder in results and not ('replacement_source' in payload and results[folder].get('state')=='complete'):
                 raise ValueError('This folder was already applied or needs a retry. Resume its saved job or run a fresh preview.')
             if folder is None and any(r.get('state')!='complete' for r in results.values()):
                 raise ValueError('A folder has unfinished work. Resume it or run a fresh preview before applying all folders.')
@@ -453,7 +453,18 @@ def start_application(store, payload, resume=False, repair=False):
             if 'version_groups' in plan:
                 scoped['version_groups']={key:g for key,g in plan['version_groups'].items() if (belongs(g)==folder if folder is not None else belongs(g) not in done_folders)}
             scoped['collage_name_plan']={name:rows for name,rows in plan.get('collage_name_plan',{}).items() if (name==folder if folder is not None else name not in done_folders)}
-            groups = ready_groups(scoped,create_collages=payload.get('create_collages',False))
+            replacement=None
+            if 'replacement_source' in payload:
+                from app.organizer_repair import replacement_options
+                options=[r for r in replacement_options(scoped) if r['file']['source']==payload['replacement_source']]
+                if len(options)!=1:raise ValueError('No unambiguous standalone replacement is available. Preview again.')
+                replacement=options[0];file=replacement['file'];item=replacement['item']
+                if folder!=file['release_directory']:raise ValueError('Choose the replacement archive’s release folder.')
+                key=file['month']+'/'+volume_key(file['filename'])[0]
+                groups=[{'key':key,'month':file['month'],'release_directory':file['release_directory'],
+                         'records':[],'state':'pending','repairs':[{'group':key,'item':item,
+                         'original':{'source':file['source'],'identity':file['identity']}}]}]
+            else:groups = ready_groups(scoped,create_collages=payload.get('create_collages',False))
             if folder is not None and any(belongs(g)!=folder for g in groups):raise ValueError('Folder scope differs from the preview.')
             if not groups:raise ValueError('No matched files with monthly destinations are ready to apply.')
             pinned = PinnedFolder(plan['base'], plan['creator_folder'])
@@ -470,6 +481,7 @@ def start_application(store, payload, resume=False, repair=False):
             job['storage_mode']=plan.get('storage_mode','off');job['storage_config']=plan.get('storage_config',{})
             job['create_collages']=payload.get('create_collages',False)
             job['release_folder']=folder
+            if replacement:job['standalone_replacement']=True
         if not job.get('create_collages'):job.update(collage_failed=0,collage_warnings=[])
         job.update(state='starting', message='Preparing the saved organization plan.', heartbeat=time.time())
         store.atomic_write(path, job)
@@ -726,9 +738,12 @@ class ApplyWorker:
                 plan=json.loads(plan_path.read_text())
                 if plan.get('id')==self.job['plan_id']:
                     status=application_status(self.store)
-                    plan.setdefault('folder_results',{})[self.job['release_folder']]={'job_id':self.job['id'],
-                        'state':'review' if self.job['releases_review'] or self.job.get('collage_failed') else 'complete',
-                        'files':status['files'],'collage_coverage':self.job.get('collage_coverage',{})}
+                    if self.job.get('standalone_replacement'):
+                        plan.get('folder_results',{}).pop(self.job['release_folder'],None)
+                    else:
+                        plan.setdefault('folder_results',{})[self.job['release_folder']]={'job_id':self.job['id'],
+                            'state':'review' if self.job['releases_review'] or self.job.get('collage_failed') else 'complete',
+                            'files':status['files'],'collage_coverage':self.job.get('collage_coverage',{})}
                     self.store.atomic_write(plan_path,plan)
             self.save(state='completed',phase='completed',message=message,finished_at=datetime.now(timezone.utc).isoformat(),progress_done=self.job['files_done'],progress_total=self.job['files_total'],progress_unit='files')
             if not self.job['releases_review'] and self.work.exists():shutil.rmtree(self.work,ignore_errors=True)

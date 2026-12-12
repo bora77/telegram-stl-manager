@@ -162,9 +162,13 @@ class Worker:
         records=sorted(records,key=lambda r:key(r['filename'])[1]);first=records[0]['filename']
         try:
             present={r['source_message_id'] for r in records}
-            missing=[item for owner,item,m in self.planned if owner['topic_url']==sub['topic_url'] and m==month
-                     and self.archive_key(item['filename'],sub,month)[0]==key(first)[0]
-                     and item['source_message_id'] not in present and not self.history.was_downloaded(item['source_message_id'])]
+            family=[item for owner,item,m in self.planned if owner['topic_url']==sub['topic_url'] and m==month
+                    and self.archive_key(item['filename'],sub,month)[0]==key(first)[0]]
+            # Repeated standalone attachments (for example PDF magazines) are
+            # independent uploads, not missing companions of one another.
+            multipart=any(key(item['filename'])[1]>0 for item in family+records)
+            missing=[item for item in family if item['source_message_id'] not in present
+                     and not self.history.was_downloaded(item['source_message_id'])] if multipart else []
             if missing:
                 raise ExtractionError('Archive is incomplete because a download did not finish: '+', '.join(i['filename'] for i in missing)+'. Local parts retained; Resume downloads the missing parts before extraction.')
             if len({r['filename'] for r in records})!=len(records):

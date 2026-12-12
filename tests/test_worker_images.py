@@ -20,6 +20,36 @@ from app.subscription_store import SubscriptionStore
 
 
 class WorkerImageTests(unittest.TestCase):
+    def test_duplicate_pdfs_resume_independently_from_verified_staging(self):
+        from unittest.mock import Mock
+        import hashlib
+        with tempfile.TemporaryDirectory() as temp:
+            worker,store,sub,state,base=self.setup_worker(Path(temp))
+            content=b'%PDF-1.4\nMagazine fixture\n%%EOF';items=[]
+            for mid in (1,2):
+                item={'filename':'Magazine 2026-09.pdf','source_message_id':mid,
+                      'message_url':sub['topic_url']+'/'+str(mid),'bytes_total':len(content)}
+                row=store.history.register(source_message_id=mid,creator=sub['creator'],topic_url=sub['topic_url'],filename=item['filename'],bytes_total=len(content),release_month='2026-09',batch_id=worker.batch)
+                directory=state/'staging'/str(row['id']);directory.mkdir(parents=True)
+                (directory/item['filename']).write_bytes(content)
+                store.atomic_write(directory/'receipt.json',{'message_url':item['message_url'],'size':len(content),'sha256':hashlib.sha256(content).hexdigest()})
+                items.append(item)
+            worker.planned=[(sub,item,'2026-09') for item in items]
+            worker.telegram=Mock();worker.telegram.download.side_effect=AssertionError('Verified staging must be reused')
+            for item in items:worker.transfer(sub,item,'2026-09')
+            self.assertTrue(all(store.history.was_downloaded(mid) for mid in (1,2)))
+            self.assertEqual(list((state/'staging').iterdir()),[])
+            self.assertEqual((base/'Example/Example 2026-09'/items[0]['filename']).read_bytes(),content)
+            self.assertEqual(worker.run['warnings'],[])
+
+    def test_unfinished_split_companion_still_blocks_finishing(self):
+        with tempfile.TemporaryDirectory() as temp:
+            worker,store,sub,state,base=self.setup_worker(Path(temp))
+            items=[{'filename':'Example.7z.'+suffix,'source_message_id':mid} for mid,suffix in [(1,'001'),(2,'002')]]
+            worker.planned=[(sub,item,'2026-09') for item in items]
+            with patch.object(worker,'pause'),self.assertRaisesRegex(ExtractionError,'download did not finish'):
+                worker.finish_release([{**items[0],'sub':sub,'month':'2026-09'}])
+
     def test_download_reuses_artist_prefixed_release_folder(self):
         with tempfile.TemporaryDirectory() as temp:
             worker,store,sub,state,base=self.setup_worker(Path(temp))

@@ -24,6 +24,64 @@ def release_path(folder, month):
 
 
 class OrganizerApplyTests(unittest.TestCase):
+    def test_confirm_prefix_match_plans_move_then_records_original_telegram_identity(self):
+        from app.folder_organizer import suggest_name_match
+        with tempfile.TemporaryDirectory() as temporary:
+            store,folder=self.setup_store(Path(temporary));directory=release_path(folder,'2026-01');directory.mkdir()
+            original=directory/'Example Loyalty Rewards.zip';self.archive(original);content=original.read_bytes()
+            plan=self.preview(store,folder);item=plan['attachments'][0]
+            item.update(filename='Loyalty Rewards.zip',topic_url=TOPIC)
+            match_files(plan['files'],plan['attachments'],set());store.atomic_write(Organizer(store).path,plan)
+            self.assertIsNotNone(suggest_name_match(plan,plan['files'][0]))
+            self.assertFalse(store.history.was_downloaded(100))
+            changed=Organizer(store).confirm_name_match({'plan_id':'preview','source':plan['files'][0]['source'],'message_id':100})
+            self.assertEqual(changed['files'][0]['telegram_status'],'matched')
+            self.assertTrue(original.exists());self.assertFalse(store.history.was_downloaded(100))
+            with patch('app.organizer_apply.Popen'):
+                result=start_application(store,{'plan_id':changed['id'],'extract_images':False})
+            job_id=result['application']['id'];ApplyWorker(store,job_id).execute()
+            self.assertTrue(store.history.was_downloaded(100))
+            self.assertFalse(original.exists());self.assertEqual((directory/'Loyalty Rewards.zip').read_bytes(),content)
+
+    def test_name_confirmation_rejects_changed_file_and_same_size_unrelated_name(self):
+        from app.folder_organizer import suggest_name_match
+        with tempfile.TemporaryDirectory() as temporary:
+            store,folder=self.setup_store(Path(temporary));original=folder/'Example 2026-01.zip';self.archive(original)
+            plan=self.preview(store,folder);item=plan['attachments'][0];item.update(filename='2026-01.zip',topic_url=TOPIC)
+            match_files(plan['files'],plan['attachments'],set());store.atomic_write(Organizer(store).path,plan)
+            self.assertIsNotNone(suggest_name_match(plan,plan['files'][0]))
+            original.write_bytes(b'changed')
+            with self.assertRaisesRegex(ValueError,'Local file changed'):
+                Organizer(store).confirm_name_match({'plan_id':'preview','source':original.name,'message_id':100})
+            item['filename']='Other model.zip'
+            self.assertIsNone(suggest_name_match(plan,plan['files'][0]))
+
+    def test_standalone_replacement_preserves_original_on_failure_and_resumes(self):
+        from app.organizer_repair import replacement_options
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary);store,folder=self.setup_store(root);original=folder/'Example 2026-01.zip';self.archive(original)
+            full=original.read_bytes();original.write_bytes(b'old local archive')
+            plan=self.preview(store,folder);item=plan['attachments'][0]
+            item.update(bytes_total=len(full),topic_url=TOPIC,dc_id=2,document_id=1234)
+            match_files(plan['files'],plan['attachments'],set());store.atomic_write(Organizer(store).path,plan)
+            self.assertEqual(len(replacement_options(plan)),1)
+            with patch('app.organizer_apply.Popen'):
+                status=start_application(store,{'plan_id':'preview','replacement_source':original.name,'release_folder':plan['files'][0]['release_directory'],'extract_images':False})
+            job_id=status['application']['id']
+            with patch('app.organizer_repair.TelegramCLI') as Client:
+                Client.return_value.download.side_effect=OSError('Offline');ApplyWorker(store,job_id).execute()
+            self.assertEqual(original.read_bytes(),b'old local archive');self.assertFalse(store.history.was_downloaded(100))
+            with patch('app.organizer_apply.Popen'):start_application(store,{'job_id':job_id},resume=True)
+            staged=root/'download.zip';staged.write_bytes(full)
+            with patch('app.organizer_repair.TelegramCLI') as Client:
+                Client.return_value.download.return_value=staged;ApplyWorker(store,job_id).execute()
+            job=self.job(store);self.assertEqual(job['releases_review'],0,job.get('message'))
+            backup=Path(job['groups'][0]['repairs'][0]['backup']['path'])
+            self.assertEqual(backup.read_bytes(),b'old local archive')
+            self.assertFalse(original.exists());self.assertTrue(store.history.was_downloaded(100))
+            self.assertEqual((release_path(folder,'2026-01')/original.name).read_bytes(),full)
+            self.assertFalse(json.loads(Organizer(store).path.read_text()).get('folder_results'))
+
     def test_transient_storage_error_retries_without_double_counting(self):
         import errno
         from app.organizer_storage import apply as actual

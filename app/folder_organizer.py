@@ -167,6 +167,31 @@ def match_exact_files(files, attachments, downloaded, complete=True):
         else:file['telegram_status']='unmatched' if complete else 'pending'
 
 
+def suggest_name_match(plan,file):
+    """Suggest only an artist-prefix difference plus exact size, never auto-match."""
+    from app.telegram_cli import safe_filename
+    from app.release_images import is_archive, volume_key
+    if (file.get('telegram_status')!='unmatched' or not file.get('identity') or not file.get('month')
+            or not file.get('release_directory') or file.get('storage_protected') or file.get('storage_managed')
+            or not is_archive(file['filename']) or volume_key(file['filename'])[1]):return None
+    artist=str(plan.get('creator','')).strip().casefold()
+    def key(name):
+        value=name.casefold()
+        if artist and value.startswith(artist) and value[len(artist):len(artist)+1] in (' ','-','_'):
+            value=value[len(artist):].lstrip(' -_')
+        return value
+    items=[a for a in plan.get('attachments',[]) if safe_filename(a.get('filename'))
+           and a['filename']!=file['filename'] and key(a['filename'])==key(file['filename'])
+           and a.get('bytes_total')==file['size'] and a.get('topic_url')==plan.get('topic_url')
+           and type(a.get('source_message_id')) is int and a['source_message_id']>0
+           and a.get('message_url')==plan['topic_url']+'/'+str(a['source_message_id'])]
+    if len({a['filename'] for a in items})!=1:return None
+    # Do not claim one Telegram file for several local candidate copies.
+    if sum(f.get('size')==file['size'] and key(f['filename'])==key(file['filename']) for f in plan.get('files',[]))!=1:return None
+    item=max(items,key=lambda a:a['source_message_id'])
+    return {k:item[k] for k in ('filename','bytes_total','source_message_id')}
+
+
 class Organizer:
     def __init__(self, store):
         self.store = store
@@ -228,7 +253,47 @@ class Organizer:
             plan['application']=job
             if job['state'] in RUNNING:plan.update(state='applying',message=job['message'])
         plan['supports_folder_apply']=True
+        if plan.get('state')=='completed' and plan.get('backend')=='cli':
+            from app.organizer_repair import replacement_options
+            replacements={r['file']['source']:r['item'] for r in replacement_options(plan)}
+            for file in plan.get('files',[]):
+                file['replacement_available']=file['source'] in replacements
+                file['name_match_suggestion']=suggest_name_match(plan,file)
         return plan
+
+    def confirm_name_match(self,payload):
+        from app.organizer_apply import PinnedFolder
+        with (self.root/'data/operation.lock').open('a') as lock:
+            fcntl.flock(lock,fcntl.LOCK_EX)
+            plan=self.status()
+            if worker_busy(self.store) or plan.get('state')!='completed' or plan.get('id')!=payload.get('plan_id'):
+                raise ValueError('Run a completed preview and wait for organizing to finish.')
+            if self.store.config()['download_directory']!=plan['base'] or self.store.history.source.topic_id(plan['topic_url']) is None:
+                raise ValueError('Source or storage settings changed. Preview again.')
+            rows=[f for f in plan['files'] if f['source']==payload.get('source')]
+            if len(rows)!=1:raise ValueError('File is no longer in this preview.')
+            file=rows[0];suggestion=suggest_name_match(plan,file)
+            if not suggestion or suggestion['source_message_id']!=payload.get('message_id'):
+                raise ValueError('Suggested match changed. Preview again.')
+            destination=file['release_directory']+'/'+suggestion['filename']
+            pinned=PinnedFolder(plan['base'],plan['creator_folder'])
+            try:
+                if pinned.info(file['source'])!=file['identity']:raise ValueError('Local file changed. Preview again.')
+                if pinned.info(destination) is not None:raise ValueError('The Telegram filename already exists. Preview again.')
+            finally:pinned.close()
+            # Confirmation changes the plan only. The normal organizer performs
+            # the guarded move and records the original Telegram identity later.
+            raw=json.loads(self.path.read_text())
+            target=next(f for f in raw['files'] if f['source']==file['source'])
+            target.update(filename=suggestion['filename'],destination=destination,action='move',
+                confirmed_name_match={'original_filename':file['filename'],'message_id':suggestion['source_message_id']})
+            match_exact_files([target],plan['attachments'],set())
+            target['match_kind']='User-confirmed artist prefix + exact bytes'
+            raw['id']=uuid.uuid4().hex # A finished job must not disable this revised plan.
+            raw.pop('version_groups',None)
+            raw.get('folder_results',{}).pop(file['release_directory'],None)
+            self.store.atomic_write(self.path,raw)
+            return self.status()
 
     def dismiss_finished(self):
         """Hide old results without deleting plans, receipts, or resumable work."""

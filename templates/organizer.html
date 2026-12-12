@@ -78,7 +78,7 @@ function sizeStatus(file){
 function matchStatus(files){
  const count=files.filter(f=>f.telegram_status==='matched').length,all=count===files.length;
  const pending=files.every(f=>f.telegram_status==='pending');
- const details=files.filter(f=>f.telegram_status!=='matched').map(f=>(f.filename||f.source)+': '+({unmatched:'No name match',size_mismatch:'Size differs',size_unreadable:'Size unknown',ambiguous:'Multiple matches',pending:'Not checked yet'}[f.telegram_status]||'Needs review'));
+ const details=files.filter(f=>f.telegram_status!=='matched').map(f=>(f.filename||f.source)+': '+({unmatched:'No Telegram match',size_mismatch:'Size differs',size_unreadable:'Size unknown',ambiguous:'Multiple matches',pending:'Not checked yet'}[f.telegram_status]||'Needs review'));
  return {kind:all?'ok':pending?'unknown':'warning',symbol:all?'✓':pending?'…':'!',text:count+' / '+files.length+' files match Telegram.'+(details.length?'\n'+details.join('\n'):'')};
 }
 function imagesStatus(results){
@@ -101,7 +101,7 @@ function historyCell(files){
  const missing=files.filter(f=>!f.already_recorded&&!f.outcome?.recorded),complete=!missing.length;
  const text=complete?'All '+files.length+' files recorded as downloaded.':(files.length-missing.length)+' / '+files.length+' recorded.\nNot recorded:\n'+missing.map(f=>(f.filename||f.source)+(f.outcome?.state==='needs_review'?' · Needs review':f.would_record?' · Awaiting recording':'')).join('\n');
  const cell=statusCell({kind:complete?'ok':'warning',symbol:complete?'✓':'!',text});
- if(!complete)cell.append(node('small',files.length===1?'Not recorded':missing.length+' missing'));
+ if(!complete)cell.append(node('small',files.length===1?(files[0].telegram_status==='unmatched'?'No Telegram match':'Not recorded'):missing.length+' not recorded'));
  return cell;
 }
 function collageMessage(message=''){return String(message).replaceAll('No release_images folder available.','No extracted images are available; collage skipped.').replaceAll('No readable release images.','No readable extracted images are available; collage skipped.')}
@@ -232,25 +232,35 @@ function renderTable(){
  const rows=document.createDocumentFragment(),shownMonths=new Set(),toggles=new Map();
  const focusedRelease=el('rows').contains(document.activeElement)?document.activeElement.dataset.releaseKey:null;
  function fileRow(f){
-  const row=node('tr',''),name=node('td',f.source),destination=node('td',f.outcome?.destination||f.destination||'Month needs review'),action=node('td','');
+  const row=node('tr',''),name=node('td',f.source),destination=node('td',f.outcome?.destination||f.destination||'Month needs review'),fileAction=node('td','');
   row.hidden=true;
   const moved=['move','duplicate'].includes(f.action)&&f.outcome?.moved,skipped=f.outcome?.state==='needs_review';
-  action.append(node('span',moved?(f.action==='duplicate'?'Duplicate removed':'Moved'):skipped?'Needs review':({duplicate:'Compare and remove duplicate',move:'Would move',keep:'Keep in place',conflict:'Conflict',review:'Needs review'})[f.action],'badge '+(moved?'moved':skipped?'review':f.action)));
+  fileAction.append(node('span',moved?(f.action==='duplicate'?'Duplicate removed':'Moved'):skipped?'Needs review':({duplicate:'Compare and remove duplicate',move:'Would move',keep:'Keep in place',conflict:'Conflict',review:'Needs review'})[f.action],'badge '+(moved?'moved':skipped?'review':f.action)));
   const phase=({checking_duplicates:'Comparing duplicate contents',pending:'Waiting',waiting:'Waiting for download',preparing:'Preparing release',extracting:'Extracting images',images:'Moving release images',moving:'Moving archives',recording:'Recording in history',moved:'Waiting for history',repair_download:'Downloading replacement',repair_backup:'Backing up incomplete original',repair_move:'Moving replacement',paused:'Paused',needs_review:'Skipped; other releases continue',completed:'Complete'})[f.outcome?.state];
-  if(phase)action.append(node('small',phase));
-  if(f.storage_protected)action.append(node('small',`${f.storage_protected} release archive · format managed by its release workflow`));
-  else if(f.storage_conversion_planned&&!f.outcome?.storage_state)action.append(node('small','Storage format will be checked when processing.'));
-  if(f.storage_rename_planned&&!f.outcome?.storage_state)action.append(node('small','Stored name: '+f.storage_target_name));
-  if(f.storage_naming_error)action.append(node('small',f.storage_naming_error,'review'));
-  if(f.reason)action.append(node('small',f.reason));
-  if(f.outcome?.error){const details=node('details','');details.append(node('summary','Release error'),node('pre',cleanMessage(f.outcome.error)));action.append(details)}
+  if(phase)fileAction.append(node('small',phase));
+  if(f.storage_protected)fileAction.append(node('small',`${f.storage_protected} release archive · format managed by its release workflow`));
+  else if(f.storage_conversion_planned&&!f.outcome?.storage_state)fileAction.append(node('small','Storage format will be checked when processing.'));
+  if(f.storage_rename_planned&&!f.outcome?.storage_state)fileAction.append(node('small','Stored name: '+f.storage_target_name));
+  if(f.storage_naming_error)fileAction.append(node('small',f.storage_naming_error,'review'));
+  if(f.reason)fileAction.append(node('small',f.reason));
+  if(f.telegram_status==='unmatched')fileAction.append(node('small','No Telegram match'));
+  if(f.replacement_available){
+   const replacement=node('button','Download replacement','folder-replacement');replacement.type='button';replacement.disabled=active()||actionPending||!sameChoice(current);
+   replacement.onclick=()=>{if(confirm('Replace '+f.filename+'?\nLocal: '+exactBytes(f.size)+'\nTelegram: '+exactBytes(telegramBytes(f))+'\nThe existing file will be backed up locally after the replacement downloads and verifies. Only this archive will be processed.'))action('/api/organizer/apply',{plan_id:current.id,release_folder:releaseFolder(f),replacement_source:f.source,extract_images:el('extract-images').checked,create_collages:el('create-collages').checked})};fileAction.append(replacement);
+  }
+  if(f.name_match_suggestion){
+   const suggested=f.name_match_suggestion,match=node('button','Confirm suggested match','folder-confirm-match');match.type='button';match.disabled=active()||actionPending||!sameChoice(current);
+   fileAction.append(node('small','Suggested: '+suggested.filename+' · '+exactBytes(suggested.bytes_total)));
+   match.onclick=()=>{if(confirm('Confirm these are the same archive?\nLocal: '+f.filename+'\nTelegram: '+suggested.filename+'\nBoth: '+exactBytes(f.size)+'\nOnly the artist prefix differs. Equal size does not prove identical contents. Confirmation updates the preview; Process folder will rename using your storage settings and record the Telegram match.'))action('/api/organizer/confirm-match',{plan_id:current.id,source:f.source,message_id:suggested.source_message_id})};fileAction.append(match);
+  }
+  if(f.outcome?.error){const details=node('details','');details.append(node('summary','Release error'),node('pre',cleanMessage(f.outcome.error)));fileAction.append(details)}
   const match=matchStatus([f]);if(f.telegram_name&&f.telegram_name!==f.filename)match.text+='\nTelegram filename: '+f.telegram_name;
   const size=statusCell(sizeStatus(f));
   const record=historyCell([f]);
   const images=imageResult(f);
   const imageStatus=f.no_release?{kind:'unknown',symbol:'—',text:'Telegram marks this month as No Release. Images are not required.'}:imagesStatus([images]),parts=f.outcome?.image_group_parts||f.image_group_parts||1;
   if(parts>1)imageStatus.text+='\nShared result for this '+parts+'-part archive; images are not duplicated per part.';
-  row.append(name,destination,action,size,statusCell(match),imageStatusCell(imageStatus),record);return row;
+  row.append(name,destination,fileAction,size,statusCell(match),imageStatusCell(imageStatus),record);return row;
  }
  for(const [folder,group] of [...folders].sort(([a],[b])=>(a||'\uffff').localeCompare(b||'\uffff',undefined,{numeric:true}))){
   if(!group.some(visible))continue;
@@ -286,6 +296,8 @@ function renderTable(){
   button.disabled=!current.supports_folder_apply||!ready||actionPending||active()||!sameChoice(current)||(!resumeThis&&(current.state!=='completed'||!folder||!eligible||!!result||pendingSame||finishedAll||!group.filter(applicable).every(f=>f.identity||f.version_download)));
   button.onclick=()=>resumeThis?action('/api/organizer/resume',{job_id:job.id,create_collages:el('create-collages').checked}):action('/api/organizer/apply',{plan_id:current.id,release_folder:folder,extract_images:el('extract-images').checked,create_collages:el('create-collages').checked});
   actionCell.append(button);
+  const resolvable=group.filter(f=>f.replacement_available||f.name_match_suggestion);
+  if(resolvable.length){const review=node('button','Review '+resolvable.length+' '+(resolvable.length===1?'file':'files'),'folder-resolve');review.type='button';review.style.cssText='display:block;margin-top:8px';review.onclick=()=>{expandedReleases.add(key);collapsedReleases.delete(key);expand(true);rememberView()};actionCell.append(review)}
   const folderRepairs=(job?.repair_files||[]).filter(f=>f.release_folder===folder);
   if(folderRepairs.length&&(['stopped','failed','interrupted'].includes(job.state)||(job.state==='completed'&&(job.releases_review||job.collage_failed)))){
    const repair=node('button','Download missing/incomplete parts & retry','primary folder-repair');repair.type='button';

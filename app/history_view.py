@@ -63,11 +63,11 @@ class HistoryView:
                 if not name:continue
                 entry=group['files'].setdefault(name,{'name':name,'bytes':max(0,int(amount or 0)),'sources':set()})
                 entry['sources'].add(source)
-        for r in rows(self.store.history.path,"SELECT creator,release_month,original_destination,filename,bytes_total,origin,storage_receipt,completed_at FROM downloads WHERE state='downloaded'"):
+        for r in rows(self.store.history.path,"SELECT creator,release_month,original_destination,filename,bytes_total,origin,storage_receipt,completed_at FROM downloads WHERE state='downloaded' AND origin='download'"):
             receipt=json.loads(r['storage_receipt'] or '{}');outputs=receipt.get('outputs',[])
             paths=[(o.get('destination') or o.get('path',''),o.get('size')) for o in outputs]
             path=Path(paths[0][0] if paths else r['original_destination'] or '')
-            add(r['creator'],r['release_month'],str(path.parent),paths,r['filename'],r['bytes_total'],'Organizer' if r.get('origin')=='organizer' else 'Telegram',r['completed_at'])
+            add(r['creator'],r['release_month'],str(path.parent),paths,r['filename'],r['bytes_total'],'Telegram',r['completed_at'])
         for provider in ('mmf','gumroad'):
             records=[json.loads(r['data']) for r in rows(self.store.root/'data'/provider/'manager.sqlite3','SELECT data FROM completed')]
             latest={}
@@ -131,9 +131,9 @@ class HistoryView:
     def view(self,query):
         page=max(0,int(query.get('page',['0'])[0]));search=query.get('q',[''])[0].strip().casefold();month=query.get('month',[''])[0];source=query.get('source',[''])[0]
         all_groups=self.catalogue()
-        source_groups=[g for g in all_groups if not source or source in g['sources'] or (source=='Telegram' and 'Organizer' in g['sources'])]
+        source_groups=[g for g in all_groups if not source or source in g['sources']]
         for group in source_groups:
-            relevant={'Telegram','Organizer'} if source=='Telegram' else {source} if source else set(group['sources'])
+            relevant={source} if source else set(group['sources'])
             group['completed_at']=max((time for name,time in group['completed_by_source'].items() if name in relevant),default=0)
         source_groups.sort(key=lambda g:(-g['completed_at'],g['artist'].casefold(),g['release']))
         now=time.time();cutoff=now-30*24*60*60

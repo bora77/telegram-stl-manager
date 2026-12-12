@@ -11,6 +11,30 @@ from app.telegram_cli import TelegramCLI, safe_filename
 from app.transfer_metrics import TransferMeter
 
 
+def replacement_options(plan):
+    """Explicit replacements for standalone archives; never infer corruption."""
+    from app.release_images import is_archive, volume_key
+    from app.release_rules import release_month
+    result=[]
+    for file in plan.get('files',[]):
+        if (file.get('telegram_status')!='size_mismatch' or not file.get('identity')
+                or not file.get('month') or not file.get('release_directory')
+                or file.get('storage_managed') or file.get('storage_protected')
+                or file.get('archive_version') or not is_archive(file['filename'])
+                or volume_key(file['filename'])[1]):continue
+        if not safe_filename(file['release_directory']) or release_month(file['release_directory'])!=file['month']:continue
+        items=[a for a in plan.get('attachments',[]) if a['filename']==file['filename']
+               and a.get('topic_url')==plan.get('topic_url') and not a.get('unsafe_filename')
+               and all(type(a.get(k)) is int and a[k]>0 for k in ('source_message_id','bytes_total','dc_id'))
+               and type(a.get('document_id')) is int and a['document_id']!=0
+               and a.get('message_url')==plan['topic_url']+'/'+str(a['source_message_id'])]
+        if not safe_filename(file['filename']) or len({a['bytes_total'] for a in items})!=1:continue
+        item=max(items,key=lambda a:a['source_message_id'])
+        if item['bytes_total']==file['size']:continue
+        result.append({'file':file,'item':item})
+    return result
+
+
 def candidates(job, plan):
     if not job or not job.get('plan_id') or job['plan_id']!=plan.get('id') or job['topic_url']!=plan.get('topic_url') or plan.get('backend')!='cli':return []
     result=[]

@@ -17,6 +17,7 @@
 .organizer-run progress::-moz-progress-bar{background:linear-gradient(90deg,#8053c0,#37a5d2);border-radius:20px}
 .organization-phase{background:#e9f4f5;border:1px solid #b8dcdf;border-radius:12px;padding:18px;margin-top:18px}
 .organization-phase strong{color:#276773}
+.organization-phase #phase-message{margin:8px 0;overflow-wrap:anywhere;color:#61757b;font-size:13px}
 #phase-release{display:block;font-size:17px;margin-bottom:6px;overflow-wrap:anywhere}
 #preview-artist{font-size:28px;line-height:1.2;color:#654091;margin:0 0 8px}
 .metric .metric-pair{display:flex;align-items:baseline;gap:7px;white-space:nowrap}.metric .metric-secondary{font-size:17px;font-weight:400;color:#9b93a2}
@@ -38,7 +39,7 @@
 <section class="panel"><div class="selection-fields"><label>Find artist<input id="search" type="search" placeholder="Search the approved Table of Contents"></label><div class="artist-field"><label for="artist">Artist</label><div class="artist-picker-row"><select id="artist"><option value="">Choose an artist</option></select><span id="organizer-artist-logo"></span></div><label class="assigned-choice"><input id="assigned-only" type="checkbox" checked> With assigned folder</label></div><label>Existing creator folder<select id="folder"><option value="">Choose an existing folder</option></select><small id="folder-hint" aria-live="polite">Choose an artist first.</small></label></div><div class="action-buttons"><button id="preview" class="primary" disabled>Preview</button><button id="stop" hidden>Stop</button></div><p id="base" hidden></p><p id="page-error" role="alert" hidden></p></section>
 <section id="application" class="panel organizer-run" aria-live="polite" hidden>
 <div id="organization-activity" class="organization-activity"><strong id="application-title" class="application-heading"></strong><p id="application-message"></p><div class="organization-overview"><strong id="application-percent"></strong><span id="application-counts"></span></div><progress id="application-progress" max="100" aria-label="Organization progress" hidden></progress></div>
-<div id="organization-phase" class="organization-phase" hidden><strong id="phase-release"></strong><strong id="phase-title">Current operation</strong><progress id="phase-progress" max="100" aria-label="Current organization phase progress" hidden></progress><small id="phase-detail" hidden></small></div>
+<div id="organization-phase" class="organization-phase" hidden><strong id="phase-release"></strong><strong id="phase-title">Current operation</strong><p id="phase-message" hidden></p><progress id="phase-progress" max="100" aria-label="Current organization phase progress" hidden></progress><small id="phase-detail" hidden></small></div>
 <details id="error-details" hidden><summary>Show error details</summary><pre id="error-text"></pre></details><details id="image-warning-details" hidden open><summary id="image-warning-summary">Warnings</summary><ul id="image-warnings"></ul></details><div id="organization-actions" class="action-buttons" hidden><button id="repair" class="primary" hidden>Download missing/incomplete parts &amp; retry</button><button id="resume" hidden>Resume organization</button><details id="resume-options" class="processing-options" hidden><summary>Processing options</summary><label id="resume-collages-label" class="image-choice" hidden><input id="resume-collages" type="checkbox"> Create missing collages when resuming</label></details></div><small id="repair-hint" hidden></small></section>
 <section id="preview-panel" class="panel" hidden><h2 id="preview-artist"></h2><div id="status" role="status"></div><progress id="scan" hidden aria-label="Telegram comparison progress"></progress><small id="scan-detail" hidden></small><small id="live-note" hidden>Updates automatically while the organizer is running.</small>
 <div id="preview-results" hidden><div id="metrics" class="metrics"></div>
@@ -347,8 +348,10 @@ function renderApplication(){
  const releaseLabel=(imagePhase&&job.image_work?.release)||job.current_release_label||activeFile?.destination?.split('/')[0]||job.current_release?.split('/')[0]||'';
  el('phase-release').textContent=releaseLabel;el('phase-release').hidden=!releaseLabel;
  const message=jobMessage(job),details=cleanMessage(job.message);
- el('application-message').textContent=imagePhase?'Processing images'+(job.processing_host?' on '+job.processing_host:''):message;
- el('application-message').hidden=imagePhase;
+ el('application-message').textContent=running?'':message;
+ el('application-message').hidden=running;
+ el('phase-message').textContent=running&&!imagePhase?message:'';
+ el('phase-message').hidden=!running||imagePhase||!message;
  el('error-details').hidden=!pending||details===message;
  if(el('error-details').hidden)el('error-details').open=false;
  el('error-text').textContent=details;

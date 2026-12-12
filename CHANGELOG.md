@@ -1,5 +1,9 @@
 # Version history
 
+## 0.2.26
+
+- Keep organizer progress steady while work runs: changing operation messages appear in the details panel instead of popping in and out above the overall percentage.
+
 ## 0.2.25
 
 - Repair missing or incomplete archive parts directly from the affected organizer release row, as well as the job panel.

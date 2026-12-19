@@ -69,6 +69,8 @@ being delivered to your chosen local folder or mounted network share.
 | Python | Application logic, job management and the local web server, using Python's built-in `ThreadingHTTPServer`. No separate Apache or nginx installation is needed. |
 | Telegram CLI (`tdl`, written in Go) | Connects directly to Telegram through the `gotd` MTProto library. The bundled build includes this project's integration patches for transfer control and server selection. It reads the configured source and downloads attachments without controlling Telegram Desktop. |
 | SQLite and JSON files | SQLite stores download history, MMF source versions and collage records. JSON stores settings, subscriptions and saved job state. SQLite is embedded; there is no separate database server to configure. |
+
+Download history uses SQLite WAL mode so status readers do not block recording completed work. Keep application data on local storage. For backups, use SQLite's backup API or stop the app before copying its complete data directory; do not copy only a live `.sqlite3` file or delete its `-wal`/`-shm` sidecars.
 | 7-Zip | Reads supported archive formats, including RAR, extracts release contents and builds prepared MMF `.7z` sets with configurable compression and part size (defaults: level 7, 4000 MiB). |
 | Pillow | Processes images, creates previews and renders the final JPEG collages. |
 | pypdf | Processes recognized PDF footer stamps during MMF repackaging, without rasterizing pages. |

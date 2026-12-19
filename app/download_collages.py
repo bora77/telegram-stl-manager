@@ -5,6 +5,45 @@ from app.processing_verification import scope
 from app.release_rules import existing_release_directory
 
 
+def telegram_fallback(job):
+    """Import only photos explicitly linked to this downloaded release month."""
+    import fcntl,uuid
+    from app.telegram_preview_images import PreviewImages
+    from app.source_scope import load_source
+    source=load_source(job.store.root);topic=job.sub['topic_url']
+    if source.topic_id(topic) is None:raise ValueError('Creator is outside the configured Telegram source.')
+    with job.worker.history.connect() as db:
+        ids=[r[0] for r in db.execute("SELECT source_message_id FROM downloads WHERE topic_url=? AND release_month=? AND state='downloaded'",(topic,job.job['month']))]
+    target={'plan_id':'download-'+job.worker.batch,'base':job.job['base'],'folder':job.job['creator_folder'],
+            'release':job.month,'month':job.job['month'],'topic':topic,'topic_id':source.topic_id(topic),
+            'source_chat_id':source.chat_id,'archive_ids':ids,'artist':job.sub['creator']}
+    class DownloadPreviews(PreviewImages):
+        def cancelled(self):return job.stopped()
+        def target(self,plan_id,release):
+            job.check()
+            if plan_id!=target['plan_id'] or release!=target['release'] or self.store.config()['download_directory']!=target['base'] or load_source(self.root).chat_id!=target['source_chat_id']:
+                raise ValueError('Download image destination or Telegram source changed.')
+            return dict(target)
+    previews=DownloadPreviews(job.store)
+    lock=(previews.directory/'worker.lock').open('a')
+    try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+    except BlockingIOError:lock.close();raise ValueError('Telegram image lookup is busy; retry this release later.')
+    request={**target,'id':uuid.uuid4().hex,'state':'searching','message':'Finding release images in Telegram…',
+             'images':[],'warnings':[],'done':0,'total':0}
+    job.progress('telegram_images','Finding release images in Telegram · '+job.month,0,None)
+    cache=getattr(job.worker,'_telegram_preview_exports',{});cache_key=(source.chat_id,topic)
+    previews.write(request);previews.search(request,lock,linked_only=True,export_file=cache.get(cache_key))
+    exported=previews.path(request['id'])/'messages.json'
+    if exported.is_file():cache[cache_key]=exported;job.worker._telegram_preview_exports=cache
+    job.check()
+    if request['state']=='failed':raise ValueError(request['message']+' '+'; '.join(request['warnings']))
+    if not request['images']:
+        job.job['telegram_image_fallback']={'state':'not_found','message':'No explicitly linked Telegram release images found.'};job.save();return False
+    result=previews.save({'job':request['id'],'images':[i['id'] for i in request['images']]})
+    job.job['telegram_image_fallback']={'state':'saved','count':result['saved'],'preview_job':request['id']};job.save()
+    return True
+
+
 class DownloadCollageJob:
     def __init__(self,worker,sub,month):
         self.worker=worker;self.store=worker.store;self.sub=sub
@@ -44,7 +83,10 @@ def generate(worker,sub,month):
     try:
         job=DownloadCollageJob(worker,sub,month);job.save();job.check()
         from app.organizer_collages import create_missing
-        with scope(worker.store,progress=worker.verification_progress,stopped=worker.stopped):create_missing(job,job.month)
+        with scope(worker.store,progress=worker.verification_progress,stopped=worker.stopped):
+            create_missing(job,job.month)
+            if job.job['collage_results'].get(job.month,{}).get('state')=='no_images' and telegram_fallback(job):
+                create_missing(job,job.month)
         job.job.pop('warning',None);job.save()
     except Exception as error:
         if worker.stopped():raise

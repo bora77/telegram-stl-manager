@@ -24,6 +24,16 @@ def release_path(folder, month):
 
 
 class OrganizerApplyTests(unittest.TestCase):
+    def test_part_lookup_indexes_attachments_once_for_large_previews(self):
+        from app.organizer_apply import set_part_requirements
+        from app.release_images import volume_key
+        groups=[{'key':f'2026-01/archive{i}','records':[]} for i in range(1000)]
+        attachments=[{'filename':f'archive{i}.7z.001','bytes_total':100} for i in range(1000)]
+        with patch('app.organizer_apply.volume_key',wraps=volume_key) as key:
+            set_part_requirements(groups,{'attachments':attachments,'files':[]})
+        self.assertLess(key.call_count,4000)
+        self.assertEqual(groups[-1]['part_requirements'][0]['filename'],'archive999.7z.001')
+
     def test_confirm_prefix_match_plans_move_then_records_original_telegram_identity(self):
         from app.folder_organizer import suggest_name_match
         with tempfile.TemporaryDirectory() as temporary:

@@ -9,6 +9,10 @@ import stat
 import threading
 import time
 import math
+import io
+from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
+from PIL import Image,ImageOps
 from datetime import datetime,timezone
 from app.collage_sets import read as read_set
 from app.file_delivery import mount_identity,DeliveryError
@@ -36,8 +40,60 @@ def completion_time(value):
 
 
 class HistoryView:
-    def __init__(self,store):
+    def __init__(self,store,*,background=True):
         self.store=store;self.images={};self.lock=threading.Lock()
+        self.background=background;self.galleries=OrderedDict();self.thumbnails=OrderedDict()
+        self.pool=ThreadPoolExecutor(max_workers=2,thread_name_prefix='history-gallery') if background else None
+
+    def cached_gallery(self,group,base,refresh=False):
+        if not self.background:
+            try:mount_identity(base);images,message=self.gallery(group,base)
+            except (OSError,ValueError,DeliveryError):return [],'Storage unavailable',False
+            return images,message,False
+        key=(str(base),group.get('directory'),group['release']);now=time.monotonic()
+        with self.lock:
+            entry=self.galleries.get(key)
+            if entry is None:
+                # Bound pending work even when clients page/search repeatedly.
+                if sum(e['busy'] for e in self.galleries.values())>=32:return [],'Checking collages…',True
+                entry={'busy':False,'at':0,'images':[],'message':'Checking collages…'};self.galleries[key]=entry
+            if not entry['busy'] and (now-entry['at']>60 or refresh and now-entry['at']>1):
+                entry['busy']=True
+                snapshot=dict(group)
+                def read():
+                    images=[];message='Collages unavailable'
+                    try:
+                        mount_identity(base);images,message=self.gallery(snapshot,base)
+                        if images:
+                            first=dict(images[0])
+                            try:
+                                data,_=self.image(first['id'])
+                                with Image.open(io.BytesIO(data)) as original:
+                                    if original.width*original.height>40_000_000:raise ValueError('Image too large')
+                                    original.thumbnail((240,240))
+                                    thumb=ImageOps.exif_transpose(original).convert('RGB')
+                                    output=io.BytesIO();thumb.save(output,format='JPEG',quality=78)
+                                with self.lock:
+                                    self.thumbnails[first['id']]=(str(base),output.getvalue())
+                                    self.thumbnails.move_to_end(first['id'])
+                                    while len(self.thumbnails)>256:self.thumbnails.popitem(last=False)
+                                first['thumbnail_url']='/api/history/thumbnail?id='+first['id'];images=[first,*images[1:]]
+                            except (OSError,ValueError,Image.DecompressionBombError):pass
+                    except (OSError,ValueError,DeliveryError):message='Storage unavailable'
+                    finally:
+                        with self.lock:
+                            entry.update(busy=False,at=time.monotonic(),images=images,message=message)
+                            for old in list(self.galleries):
+                                if len(self.galleries)<=256:break
+                                if not self.galleries[old]['busy'] and old!=key:self.galleries.pop(old)
+                self.pool.submit(read)
+            return list(entry['images']),entry['message'],entry['busy']
+
+    def thumbnail(self,key):
+        with self.lock:cached=self.thumbnails.get(key)
+        if not cached or cached[0]!=str(Path(self.store.config()['download_directory']).absolute()):
+            raise ValueError('Refresh history to load this thumbnail.')
+        return cached[1],'image/jpeg'
 
     def catalogue(self):
         base=Path(self.store.config()['download_directory']).absolute();groups={}
@@ -140,12 +196,12 @@ class HistoryView:
         recent=[g for g in source_groups if cutoff<=g['completed_at']<=now]
         groups=[g for g in recent if (not search or search in (g['artist']+' '+g['release']).casefold()) and (not month or g['release']==month)]
         page=min(page,max(0,(len(groups)-1)//20));visible=groups[page*20:page*20+20];base=Path(self.store.config()['download_directory']).absolute()
-        available=True
-        try:mount_identity(base)
-        except (OSError,ValueError,DeliveryError):available=False
+        available=True;pending=False
         for group in visible:
-            try:images,message=self.gallery(group,base) if available else ([], 'Storage unavailable')
-            except (OSError,ValueError):images,message=[],'Collages unavailable'
+            images,message,busy=self.cached_gallery(group,base,query.get('refresh')==['1'])
+            pending=pending or busy
+            if message=='Storage unavailable':available=False
+            group['gallery_pending']=busy
             group['collages']=images;group['image_status']=message;group.pop('directory',None)
         backfill=None
         if source in ('','Telegram'):
@@ -154,7 +210,7 @@ class HistoryView:
                 backfill={k:saved.get(k) for k in ('state','done','total','created','collages','existing','draft','no_images','failed','current','message','heartbeat')}
                 if backfill['state']=='running' and time.time()-float(backfill.get('heartbeat') or 0)>120:backfill.update(state='interrupted',message='The backfill stopped reporting progress; saved work is retained.')
             except (OSError,ValueError):pass
-        return {'groups':visible,'page':page,'total':len(groups),'pages':max(1,(len(groups)+19)//20),'artists':len({g['artist_key'] for g in recent}),'releases':len(recent),'storage_available':available,'backfill':backfill,'window_days':30}
+        return {'groups':visible,'page':page,'total':len(groups),'pages':max(1,(len(groups)+19)//20),'artists':len({g['artist_key'] for g in recent}),'releases':len(recent),'storage_available':available,'gallery_pending':pending,'backfill':backfill,'window_days':30}
 
     def image(self,key):
         with self.lock:record=self.images.get(key)

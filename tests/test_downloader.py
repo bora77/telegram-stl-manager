@@ -12,6 +12,22 @@ from app.file_delivery import deliver, DeliveryError, release_lock
 from app.subscription_store import SubscriptionStore
 
 class DownloaderTests(unittest.TestCase):
+    def test_history_reader_does_not_block_completed_download_commit(self):
+        import sqlite3
+        with tempfile.TemporaryDirectory() as temp:
+            store=SubscriptionStore(configure_source(Path(temp)))
+            row=store.history.register(source_message_id=201,creator='Example',topic_url='https://t.me/c/123456789/200',filename='file.zip',bytes_total=10)
+            reader=sqlite3.connect(store.history.path)
+            try:
+                self.assertEqual(reader.execute('PRAGMA journal_mode').fetchone()[0],'wal')
+                reader.execute('BEGIN');reader.execute('SELECT * FROM downloads').fetchall()
+                start=time.monotonic()
+                store.history.complete(row['id'],destination=Path(temp)/'file.zip',verified_size=10,sha256='a'*64)
+                self.assertLess(time.monotonic()-start,1)
+                self.assertTrue(store.history.was_downloaded(201))
+                self.assertEqual(reader.execute('SELECT state FROM downloads').fetchone()[0],'queued')
+            finally:reader.rollback();reader.close()
+
     def test_resumed_success_removes_transfer_errors_from_legacy_scan_warnings(self):
         from app.run_manager import current_run_warnings,update_run_outcome
         with tempfile.TemporaryDirectory() as tmp:
@@ -194,6 +210,10 @@ class DownloaderTests(unittest.TestCase):
 if __name__=='__main__':unittest.main()
 
 class ResumeTests(unittest.TestCase):
+    def setUp(self):
+        # These fixtures simulate attachment transfer, not Telegram photo lookup.
+        self.enterContext(patch('app.download_collages.telegram_fallback',return_value=False))
+
     def finish_fake_transfer(self,store,root,transfers):
         def transfer(sub,item,month):
             transfers.append(item['source_message_id'])
@@ -535,6 +555,9 @@ class ResumeTests(unittest.TestCase):
 
 
 class WorkerTests(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch('app.download_collages.telegram_fallback',return_value=False))
+
     def test_batch_moves_file_records_history_and_skips_completed_id(self):
         from app import download_worker
         with tempfile.TemporaryDirectory() as temp:

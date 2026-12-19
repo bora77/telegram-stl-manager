@@ -196,6 +196,8 @@ Preserve that file and `support/download-folder.txt` when manually replacing a p
 Never run two packages against the same volume or use `docker compose down --volumes`
 for an ordinary update.
 
+Keep the application data volume on local storage; the download destination may be a NAS. Download history uses SQLite WAL mode. Use SQLite's backup API for live backups, or stop the container before copying its complete data volume. Do not copy only a live `.sqlite3` file or delete `-wal`/`-shm` sidecars.
+
 The app announces a new version once, with all release notes since your installed
 version. You can close it, request a reminder, or reopen it from the footer.
 Updates are optional and Docker control stays on the host.

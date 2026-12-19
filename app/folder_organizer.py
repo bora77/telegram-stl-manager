@@ -305,6 +305,9 @@ class Organizer:
 
     def display_status(self):
         plan=self.status();job=plan.get('application') or {}
+        # Native attachment metadata and replacement plans are only needed by
+        # the worker. Do not resend megabytes of them on every browser poll.
+        for key in ('attachments','version_groups','storage_config'):plan.pop(key,None)
         if plan['state'] in ACTIVE or job.get('state') in ('starting','running'):
             return plan
         try:dismissed=json.loads((self.root/'data/organizer-dismissed.json').read_text())

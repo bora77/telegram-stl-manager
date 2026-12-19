@@ -309,6 +309,8 @@ user-supplied history backups only with the app stopped and existing state
 backed up. Do not transplant unfinished jobs with machine-specific paths and
 file identities onto another machine without the documented migration process.
 
+Download history uses SQLite WAL mode. Keep app data on local storage. Back up through SQLite's backup API or copy the complete data directory with the app stopped; never copy only a live `.sqlite3` file or delete its `-wal`/`-shm` sidecars.
+
 ## 5. Hand over
 
 Give me the installed version, browser URL, startup/stop method, download

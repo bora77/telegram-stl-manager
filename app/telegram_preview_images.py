@@ -109,24 +109,28 @@ class PreviewImages:
         except Exception:lock.close();raise
         return self.status(job['id'])
 
-    def search(self,job,lock):
+    def search(self,job,lock,linked_only=False,export_file=None):
         client=None
+        cancelled=getattr(self,'cancelled',lambda:False)
         try:
             work=self.path(job['id']);client=self.client_factory(root=self.root)
             if getattr(client,'use_service',True) is False:raise ValueError('Update or rebuild the custom Telegram CLI to enable preview downloads.')
-            client._run(['stl','files','--topic',job['topic_id'],'--after-id',0,'--output',work/'messages.json'],work,lambda:False,timeout=180)
+            if export_file is None:
+                client._run(['stl','files','--topic',job['topic_id'],'--after-id',0,'--output',work/'messages.json'],work,cancelled,timeout=180)
             self.target(job['plan_id'],job['release'])
-            data=json.loads((work/'messages.json').read_text());found=candidates(data,job['topic'],job['month'],client.source,job['archive_ids'])
+            data=json.loads(Path(export_file or work/'messages.json').read_text());found=candidates(data,job['topic'],job['month'],client.source,job['archive_ids'])
+            if linked_only:found=[item for item in found if item['confidence']=='linked']
             if len(found)>24:job['warnings'].append('Showing the first 24 matching messages. Refine the release before retrieving more.');found=found[:24]
             job['total']=len(found);budget=128*1024**2;deadline=time.monotonic()+180
             for candidate in found:
+                if cancelled():raise InterruptedError('Telegram image lookup stopped.')
                 self.target(job['plan_id'],job['release'])
                 if time.monotonic()>=deadline:job['warnings'].append('Preview search time limit reached. Available images are shown below.');break
                 if candidate['size']>budget:job['warnings'].append('Preview download size limit reached.');break
                 budget-=candidate['size'];mid=candidate['message_id'];path=work/(str(mid)+'.media');receipt=work/(str(mid)+'.json')
                 job.update(message='Loading preview '+str(job['done']+1)+' / '+str(len(found))+'…');self.write(job)
                 try:
-                    client._run(['stl','preview-media','--topic',job['topic_id'],'--message',mid,'--media-id',candidate['media_id'],'--output',path,'--receipt',receipt],work,lambda:time.monotonic()>=deadline,timeout=min(120,max(1,deadline-time.monotonic())))
+                    client._run(['stl','preview-media','--topic',job['topic_id'],'--message',mid,'--media-id',candidate['media_id'],'--output',path,'--receipt',receipt],work,lambda:cancelled() or time.monotonic()>=deadline,timeout=min(120,max(1,deadline-time.monotonic())))
                     proof=json.loads(receipt.read_text())
                     def progress(phase,message,done,total):job.update(message=message);self.write(job)
                     with scope(self.store,progress=progress,stopped=lambda:time.monotonic()>=deadline):

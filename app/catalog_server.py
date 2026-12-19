@@ -133,13 +133,13 @@ class Handler(SimpleHTTPRequestHandler):
                     self.send_response(200);self.send_header('Content-Type',mime);self.send_header('Content-Length',str(len(data)));self.end_headers();self.wfile.write(data)
             except (OSError,ValueError) as error:self.reply_json({'error':str(error)},400)
             return
-        if path in ('/api/history','/api/history/image','/api/organizer/collages'):
+        if path in ('/api/history','/api/history/image','/api/history/thumbnail','/api/organizer/collages'):
             try:
                 query=parse_qs(urlsplit(self.path).query)
                 if path=='/api/history':self.reply_json(HISTORY.view(query))
                 elif path=='/api/organizer/collages':self.reply_json(HISTORY.organizer_gallery(query.get('plan',[''])[0],query.get('release',[''])[0]))
                 else:
-                    data,mime=HISTORY.image(query.get('id',[''])[0])
+                    data,mime=(HISTORY.thumbnail if path=='/api/history/thumbnail' else HISTORY.image)(query.get('id',[''])[0])
                     self.send_response(200);self.send_header('Content-Type',mime);self.send_header('Content-Length',str(len(data)));self.end_headers();self.wfile.write(data)
             except (OSError,ValueError,sqlite3.Error,DeliveryError) as error:self.reply_json({'error':str(error)},400)
             return

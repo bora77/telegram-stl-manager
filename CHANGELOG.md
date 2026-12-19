@@ -1,5 +1,15 @@
 # Version history
 
+## 0.2.28
+
+- Improve database concurrency so viewing status does not block recording completed downloads and organized files.
+- Speed up large organizer jobs by indexing archive-part comparisons and reducing status payloads.
+- Load download history promptly while collage discovery runs in the background. Use small cached thumbnails in the list and full-resolution images in the viewer.
+- Automatically retrieve clearly linked Telegram release pictures when downloaded archives contain no usable images, then create the missing collage. Existing collages and manual drafts are preserved.
+- Clarify backup instructions for SQLite WAL files: use SQLite's backup API or copy the complete application data directory with the app stopped.
+
+Update using the Windows in-app updater or your Docker platform's update launcher. Finish active tasks before updating. Existing settings, sessions and download history are retained.
+
 ## 0.2.27
 
 - Fix repeated standalone PDFs being treated as missing archive parts. Resume reuses verified staged downloads while multipart archives retain completeness checks.

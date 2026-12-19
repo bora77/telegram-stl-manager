@@ -265,15 +265,18 @@ def ready_groups(plan,create_collages=False):
 
 def set_part_requirements(groups, plan):
     """Retain the preview's complete volume metadata, including rejected parts."""
+    families={};local_sizes={}
+    for item in plan.get('attachments',[]):families.setdefault(volume_key(item['filename'])[0],[]).append(item)
+    for file in plan.get('files',[]):local_sizes.setdefault(file['filename'],set()).add(file['size'])
     for group in groups:
         if group.get('storage_only'):continue
         key=group['key'].split('/',1)[1]
-        related=group['version']['items'] if group.get('version') else [a for a in plan.get('attachments',[]) if volume_key(a['filename'])[0]==key]
+        related=group['version']['items'] if group.get('version') else families.get(key,[])
         if not any(volume_key(a['filename'])[1] for a in related):continue
         names=sorted({a['filename'] for a in related})
         group['part_requirements']=[{'filename':name,
             'sizes':sorted({a['bytes_total'] for a in related if a['filename']==name}),
-            'local_sizes':sorted({f['size'] for f in plan.get('files',[]) if f['filename']==name})} for name in names]
+            'local_sizes':sorted(local_sizes.get(name,()))} for name in names]
 
 
 def check_parts(group, *, standalone=False):

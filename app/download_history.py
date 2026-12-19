@@ -15,6 +15,10 @@ class DownloadHistory:
         self._source=source
         self.path.parent.mkdir(parents=True,exist_ok=True,mode=0o700)
         with self.connect() as db:
+            # The application database lives in local app data, not on the NAS.
+            # Readers must not prevent a downloader/organizer from committing.
+            if db.execute('PRAGMA journal_mode').fetchone()[0]!='wal':
+                db.execute('PRAGMA journal_mode=WAL')
             # Organizer and downloader may start together during an upgrade.
             db.execute('BEGIN IMMEDIATE')
             db.execute('''CREATE TABLE IF NOT EXISTS downloads (
@@ -50,6 +54,9 @@ class DownloadHistory:
                 release_month TEXT NOT NULL, message_ids TEXT NOT NULL, images_manifest TEXT,
                 completed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 PRIMARY KEY(operation_id,source_path))''')
+            db.execute('CREATE INDEX IF NOT EXISTS downloads_batch ON downloads(batch_id,id)')
+            db.execute('CREATE INDEX IF NOT EXISTS downloads_state_topic ON downloads(state,topic_url)')
+            db.execute('CREATE INDEX IF NOT EXISTS downloads_image_lookup ON downloads(topic_url,filename,bytes_total,images_destination)')
 
     def managed_releases(self, directories):
         """Read shared archive history by exact release directory, across providers."""
@@ -211,10 +218,13 @@ class DownloadHistory:
         """Import exact CLI identities after NAS renames, without inventing transfer checksums."""
         import json
         image_warnings=actual_image_warnings(image_warnings)
+        manifest=json.dumps(images) if images is not None else None
+        warning_json=json.dumps(list(image_warnings))
         chat=str(self.source.chat_id)
         if self.source.topic_id(job['topic_url']) is None:
             raise ValueError('Organization is outside the approved group.')
         with self.connect() as db:
+            db.execute('BEGIN IMMEDIATE')
             for record in records:
                 ids=record['source_message_ids']
                 if not ids or any(type(i) is not int or i<=0 for i in ids):raise ValueError('Exact Telegram message identities are required.')
@@ -236,12 +246,12 @@ class DownloadHistory:
                         db.execute('''UPDATE downloads SET image_count=?,images_destination=?,images_manifest=?,image_warnings=?,
                             image_status=?,images_extracted_at=COALESCE(images_extracted_at,CURRENT_TIMESTAMP)
                             WHERE source_chat_id=? AND source_message_id=? AND attachment_index=0''',
-                            (len(images),str(images_destination),json.dumps(images),json.dumps(list(image_warnings)),
+                            (len(images),str(images_destination),manifest,warning_json,
                              'complete_with_warnings' if image_warnings else 'complete',chat,message))
                 db.execute('''INSERT INTO organized_files(operation_id,topic_url,source_path,destination,filename,bytes_total,
                     release_month,message_ids,images_manifest) VALUES(?,?,?,?,?,?,?,?,?)
                     ON CONFLICT(operation_id,source_path) DO NOTHING''',
-                    (job['id'],job['topic_url'],record['source'],destination,record['filename'],record['size'],record['month'],json.dumps(ids),json.dumps(images) if images is not None else None))
+                    (job['id'],job['topic_url'],record['source'],destination,record['filename'],record['size'],record['month'],json.dumps(ids),manifest))
 
     def record_transfer(self,item_id,done,total,metrics,estimate=None):
         names=('download_started_at','download_finished_at','download_seconds','download_speed_bps','download_average_bps')
@@ -255,14 +265,16 @@ class DownloadHistory:
         if self.source.topic_id(job['topic_url']) is None:raise ValueError('Storage records are outside the approved source.')
         outputs=receipt['outputs']
         if not outputs or any(not Path(o['destination']).is_absolute() or not re.fullmatch('[a-f0-9]{64}',o['sha256']) for o in outputs):raise ValueError('Verified stored outputs are required.')
+        receipt_json=json.dumps(receipt);chat=str(self.source.chat_id)
         with self.connect() as db:
+            db.execute('BEGIN IMMEDIATE')
             for record in records:
                 for message in record['source_message_ids']:
-                    row=db.execute('SELECT * FROM downloads WHERE source_chat_id=? AND source_message_id=? AND attachment_index=0',(str(self.source.chat_id),message)).fetchone()
+                    row=db.execute('SELECT * FROM downloads WHERE source_chat_id=? AND source_message_id=? AND attachment_index=0',(chat,message)).fetchone()
                     if not row or row['state']!='downloaded' or row['topic_url']!=job['topic_url'] or row['filename']!=record['filename'] or row['bytes_total']!=record['size']:
                         raise ValueError('Stored source identity differs from recorded download history.')
                     db.execute('UPDATE downloads SET original_destination=?,storage_receipt=?,sha256=COALESCE(sha256,?) WHERE id=?',
-                               (next((o['destination'] for o in outputs if o.get('source_filename')==record['filename']),outputs[0]['destination']),json.dumps(receipt),record.get('storage_source_sha256'),row['id']))
+                               (next((o['destination'] for o in outputs if o.get('source_filename')==record['filename']),outputs[0]['destination']),receipt_json,record.get('storage_source_sha256'),row['id']))
 
     def stored_files(self,topic):
         result={}
@@ -346,6 +358,7 @@ class DownloadHistory:
         """Commit every volume together, only after archives and images are verified."""
         import json
         with self.connect() as db:
+            db.execute('BEGIN IMMEDIATE')
             for record in records:
                 if not re.fullmatch('[0-9a-f]{64}',record['sha256']) or not Path(record['destination']).is_absolute():
                     raise ValueError('Verified destination metadata is required.')

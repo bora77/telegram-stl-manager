@@ -832,6 +832,8 @@ wanted, simply run `python3 -m app.catalog_server` in an open Ubuntu terminal in
 
 ## 10. Backup, migration and troubleshooting
 
+Download history uses SQLite WAL mode for concurrent readers and writers. Keep application data on local storage. Use SQLite's backup API (as below), or stop the app before copying the complete data directory. Never copy only a live `.sqlite3` file or delete its `-wal`/`-shm` sidecars.
+
 ### What lives where
 
 | Location | Contents / handling |

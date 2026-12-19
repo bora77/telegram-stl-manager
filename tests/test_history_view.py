@@ -16,7 +16,7 @@ class HistoryTests(unittest.TestCase):
         self.root=configure_source(Path(self.tmp.name));self.store=SubscriptionStore(self.root)
         self.base=self.root/'downloads';self.base.mkdir()
         self.store.atomic_write(self.store.config_path,{'revision':0,'download_directory':str(self.base)})
-        self.view=HistoryView(self.store)
+        self.view=HistoryView(self.store,background=False)
         clock=patch('app.history_view.time.time',return_value=completion_time('2026-12-07 12:00:00'));clock.start();self.addCleanup(clock.stop)
 
     def record(self,number=1,artist='Artist',month='2026-11',state='downloaded',origin='download',receipt=None):
@@ -25,6 +25,34 @@ class HistoryTests(unittest.TestCase):
             db.execute('INSERT INTO downloads(source_chat_id,source_message_id,creator,topic_url,filename,release_month,state,bytes_total,original_destination,origin,storage_receipt) VALUES(?,?,?,?,?,?,?,?,?,?,?)',('1',number,artist,'fixture','models.zip',month,state,123,str(directory/'models.zip'),origin,json.dumps(receipt) if receipt else None))
             db.execute("UPDATE downloads SET completed_at='2026-12-01 12:00:00' WHERE source_message_id=?",(number,))
         return directory
+
+    def test_slow_storage_does_not_block_history_and_background_work_is_shared(self):
+        import threading,time
+        self.record();view=HistoryView(self.store);release=threading.Event();started=threading.Event()
+        def slow(*args):started.set();release.wait(5);return [],'No saved collage'
+        try:
+            with patch.object(view,'gallery',side_effect=slow) as gallery:
+                before=time.monotonic();result=view.view({})
+                self.assertLess(time.monotonic()-before,1);self.assertTrue(result['gallery_pending'])
+                self.assertTrue(started.wait(1));view.view({});self.assertEqual(gallery.call_count,1)
+                release.set();view.pool.shutdown(wait=True)
+                self.assertFalse(view.view({})['gallery_pending'])
+        finally:release.set();view.pool.shutdown(wait=True)
+
+    def test_thumbnail_is_small_and_full_image_remains_available(self):
+        import io
+        from PIL import Image
+        directory=self.record();directory.mkdir(parents=True)
+        path=directory/'collage.jpg';Image.new('RGB',(2400,2400),'red').save(path)
+        view=HistoryView(self.store)
+        try:
+            view.view({});view.pool.shutdown(wait=True)
+            image=view.view({})['groups'][0]['collages'][0]
+            data,mime=view.thumbnail(image['id']);self.assertEqual(mime,'image/jpeg')
+            with Image.open(io.BytesIO(data)) as thumb:self.assertLessEqual(max(thumb.size),240)
+            self.assertLess(len(data),len(path.read_bytes())/5)
+            self.assertEqual(view.image(image['id'])[0],path.read_bytes())
+        finally:view.pool.shutdown(wait=True)
 
     def test_completed_history_survives_missing_storage_and_excludes_failed(self):
         self.record();self.record(2,state='failed');self.record(3,artist='Other',origin='organizer')

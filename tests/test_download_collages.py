@@ -49,6 +49,19 @@ class DownloadCollageTests(unittest.TestCase):
         with patch('app.organizer_collages.create_missing') as create:generate(self.worker,self.sub,'2026-01');create.assert_not_called()
         self.assertFalse((self.directory/'.collage-set.json').exists())
 
+    def test_empty_archives_use_telegram_images_then_create_collage(self):
+        (self.directory/'release_images'/'Model-front.jpg').unlink()
+        def fallback(job):
+            Image.new('RGB',(640,480),'blue').save(self.directory/'release_images'/'Telegram-preview.jpg')
+            return True
+        with patch('app.download_collages.telegram_fallback',side_effect=fallback) as retrieve:
+            generate(self.worker,self.sub,'2026-01');retrieve.assert_called_once()
+        self.assertIsNotNone(read(self.directory))
+
+    def test_existing_images_do_not_request_telegram_fallback(self):
+        with patch('app.download_collages.telegram_fallback') as retrieve:
+            generate(self.worker,self.sub,'2026-01');retrieve.assert_not_called()
+
     def test_manual_editor_draft_is_preserved(self):
         from app.collages import CollageStore
         c=CollageStore(self.store);opened=c.index('Example','Example 2026-01')

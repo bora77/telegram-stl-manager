@@ -347,7 +347,7 @@ def prepare_images(manager, key,from_mmf=False):
     with release_lock(manager.root,base,first['folder'],first['release_folder'],manager.stopped):
         if from_mmf:
             provenance={};fetch=getattr(manager,'fetch_images',None) or fetch_images
-            images=fetch(manager.client(),group,work/'gallery',manager.stopped,progress,**({'provenance':provenance} if fetch is fetch_images else {}))
+            images=fetch(manager.client(),group,work/'gallery',manager.stopped,progress,**({'provenance':provenance,'warnings':warnings} if fetch is fetch_images else {}))
             for index,image in enumerate(images):
                 dest,size,checksum=deliver(image,base,first['folder'],first['release_folder'],'gallery--'+image.name,lambda n,total:progress('moving_images',index,len(images),n,total),subdirectories=('release_images',),release_directory=first['release_folder'])
                 records.append({'path':str(dest),'size':size,'sha256':checksum,**provenance.get(str(image),{})})

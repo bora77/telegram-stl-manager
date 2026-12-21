@@ -7,7 +7,7 @@ import re
 import urllib.parse
 import urllib.request
 from html.parser import HTMLParser
-from PIL import Image
+from PIL import Image,ImageOps
 from app.mmf_client import MMFError
 
 
@@ -63,8 +63,20 @@ class ImageRedirects(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req,fp,code,msg,headers,normalized)
 
 
-def fetch_images(client,items,work,stopped=lambda:False,progress=lambda *args:None,*,provenance=None):
+def normalize_product_image(data):
+    """Use the primary photograph in an MPO container without JPEG re-encoding."""
+    with Image.open(io.BytesIO(data)) as image:
+        if image.width*image.height>40_000_000:raise MMFError('Image exceeds the 40-megapixel limit.')
+        if image.format=='MPO':
+            image.seek(0)
+            output=io.BytesIO();ImageOps.exif_transpose(image).convert('RGB').save(output,format='PNG');data=output.getvalue()
+            if len(data)>25_000_000:raise MMFError('Converted primary image exceeds the 25 MB limit.')
+    return data
+
+
+def fetch_images(client,items,work,stopped=lambda:False,progress=lambda *args:None,*,provenance=None,warnings=None):
     work=Path(work);work.mkdir(parents=True,exist_ok=True);outputs=[];seen=set()
+    warnings=warnings if warnings is not None else [];failures=[]
     for oid in sorted({i['object_id'] for i in items}):
         if stopped():raise MMFError('Image collection stopped; retry to continue.')
         progress('fetching_images',0)
@@ -76,16 +88,24 @@ def fetch_images(client,items,work,stopped=lambda:False,progress=lambda *args:No
             if url in seen:continue
             seen.add(url)
             if stopped():raise MMFError('Image collection stopped; retry to continue.')
-            request=urllib.request.Request(url,headers={'User-Agent':'Telegram-STL-Manager/1.0'})
-            with urllib.request.build_opener(ImageRedirects()).open(request,timeout=30) as response:
-                data=response.read(25_000_001)
-            if len(data)>25_000_000:raise MMFError('MMF image exceeds 25 MB limit.')
-            from app.processing_verification import inspect_image_data,remember
-            checked=inspect_image_data(data,work)
-            if checked.get('reason'):raise MMFError('MMF returned an invalid product image: '+checked['reason'])
-            extension={'JPEG':'.jpg','PNG':'.png','WEBP':'.webp'}[checked['format']]
-            target=work/(str(oid)+'-'+hashlib.sha256(url.encode()).hexdigest()[:16]+extension)
-            tmp=target.with_suffix('.tmp');tmp.write_bytes(data);tmp.replace(target);outputs.append(target)
-            if checked.get('sha256'):remember(target,checked['sha256'])
-            if provenance is not None:provenance[str(target)]={'object_id':oid,'original_name':urllib.parse.unquote(urllib.parse.urlsplit(url).path.rsplit('/',1)[-1])}
+            try:
+                request=urllib.request.Request(url,headers={'User-Agent':'Telegram-STL-Manager/1.0'})
+                with urllib.request.build_opener(ImageRedirects()).open(request,timeout=30) as response:
+                    data=response.read(25_000_001)
+                if len(data)>25_000_000:raise MMFError('MMF image exceeds 25 MB limit.')
+                data=normalize_product_image(data)
+                from app.processing_verification import inspect_image_data,remember
+                checked=inspect_image_data(data,work)
+                if checked.get('reason'):raise MMFError('MMF returned an invalid product image: '+checked['reason'])
+                extension={'JPEG':'.jpg','PNG':'.png','WEBP':'.webp'}[checked['format']]
+                target=work/(str(oid)+'-'+hashlib.sha256(url.encode()).hexdigest()[:16]+extension)
+                tmp=target.with_suffix('.tmp');tmp.write_bytes(data);tmp.replace(target);outputs.append(target)
+                if checked.get('sha256'):remember(target,checked['sha256'])
+                if provenance is not None:provenance[str(target)]={'object_id':oid,'original_name':urllib.parse.unquote(urllib.parse.urlsplit(url).path.rsplit('/',1)[-1])}
+                progress('fetching_images',len(outputs))
+            except (OSError,ValueError,MMFError,Image.DecompressionBombError) as error:
+                if stopped():raise MMFError('Image collection stopped; retry to continue.') from error
+                message='Skipped MMF image '+str(oid)+'/'+urllib.parse.unquote(url.rsplit('/',1)[-1])+': '+str(error)
+                warnings.append(message);failures.append(message)
+    if not outputs and failures:raise MMFError('No usable MMF product images could be retrieved. '+'; '.join(failures))
     return outputs

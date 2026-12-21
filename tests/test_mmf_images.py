@@ -2,9 +2,26 @@ import io,json,tempfile,unittest
 from pathlib import Path
 from unittest.mock import patch
 from PIL import Image
-from app.mmf_images import Gallery, image_url, fetch_images
+from app.mmf_images import Gallery, image_url, fetch_images,normalize_product_image
 
 class ImagesTests(unittest.TestCase):
+    def test_mpo_primary_frame_is_saved_as_ordinary_png(self):
+        image=Image.new('RGB',(12,20),'red');image.format='MPO'
+        with patch('app.mmf_images.Image.open',return_value=image):data=normalize_product_image(b'mpo fixture')
+        with Image.open(io.BytesIO(data)) as decoded:
+            self.assertEqual(decoded.format,'PNG');self.assertEqual(decoded.size,(12,20));self.assertEqual(decoded.getpixel((0,0)),(255,0,0))
+
+    def test_invalid_image_does_not_discard_other_gallery_images(self):
+        root='https://assets.myminifactory.com/object-images/abc/images/'
+        class Client:
+            def open(self,path):return io.BytesIO(('<meta property="og:image" content="'+root+'bad.jpg"><img src="'+root+'good.png">').encode())
+        content=io.BytesIO();Image.new('RGB',(10,20)).save(content,format='PNG');warnings=[]
+        with tempfile.TemporaryDirectory() as d,patch('app.mmf_images.urllib.request.build_opener') as opener:
+            opener.return_value.open.side_effect=[io.BytesIO(b'invalid image'),io.BytesIO(content.getvalue())]
+            outputs=fetch_images(Client(),[{'object_id':123}],d,warnings=warnings)
+            self.assertEqual(len(outputs),1);self.assertEqual(outputs[0].read_bytes(),content.getvalue())
+            self.assertEqual(len(warnings),1);self.assertIn('bad.jpg',warnings[0])
+
     def test_page_gallery_uses_owner_directory_and_deduplicates_thumbnails(self):
         root='https://assets.myminifactory.com/object-images/owner/images/'
         p=Gallery(123)

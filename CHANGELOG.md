@@ -1,5 +1,12 @@
 # Version history
 
+## 0.2.29
+
+- Support MMF gallery pictures stored as MPO files: save their primary picture as a standard PNG for collage creation.
+- Keep successfully retrieved gallery images when another image fails, and show a warning for skipped images. Report an error if no usable images could be retrieved.
+
+Update using the Windows in-app updater or your Docker platform's update launcher. Finish active tasks before updating. Existing settings, sessions and download history are retained.
+
 ## 0.2.28
 
 - Improve database concurrency so viewing status does not block recording completed downloads and organized files.

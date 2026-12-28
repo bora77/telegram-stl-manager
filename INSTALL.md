@@ -696,7 +696,9 @@ Configure the application:
    changes apply to an active run within five seconds. This is not a speed cap.
    Allow local space for simultaneous files, queued archive parts and extraction;
    the scheduler reserves active transfers’ remaining sizes plus 2 GiB. It pauses
-   new starts when completed files waiting for processing reach about 8 GiB.
+   new starts when files waiting on disk for processing reach 10% of available
+   local space, bounded to 8–100 GiB. Downloading into local staging continues
+   independently of extraction and delivery, including files from the same month.
    For a speed-triggered comparison, set **Retest when download speed stays below (MB/s)** in
    Configuration, for example `20`. Zero (the default on a fresh installation)
    disables it. Auto requires at least two minutes below the threshold using

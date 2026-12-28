@@ -1,5 +1,16 @@
 # Version history
 
+## 0.2.30
+
+- Show only the most recently downloaded release per artist in the last 30 days.
+- Preview the latest posted Telegram release and its pictures from artist information, with cached thumbnails, manual refresh and a zoomable viewer.
+- Continue transfers while completed archives are processed, including files from the same month. Process each complete archive set without waiting for the entire month.
+- Scale the on-disk processing buffer with available space, up to 100 GiB, while retaining disk-space checks.
+- Group download errors by release, show the actual error, and explain when retry controls are unavailable. Place notices below active work.
+- Show three queued files by default, with a foldout for the rest.
+
+Update using the Windows in-app updater or your Docker platform's update launcher. Finish active tasks before updating. Existing settings, sessions and download history are retained.
+
 ## 0.2.29
 
 - Support MMF gallery pictures stored as MPO files: save their primary picture as a standard PNG for collage creation.

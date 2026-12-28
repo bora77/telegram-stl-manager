@@ -313,6 +313,8 @@ Download history uses SQLite WAL mode. Keep app data on local storage. Back up t
 
 ## 5. Hand over
 
+Telegram transfers stage files independently of extraction and delivery, including files from the same month. The waiting-file buffer uses disk space, not RAM: 10% of available local space, bounded to 8–100 GiB, with transfer/split-archive reservations and free-space checks still enforced.
+
 Give me the installed version, browser URL, startup/stop method, download
 location, verification results and any remaining local step. Explain how to
 select artists and save subscriptions, check availability, and manually start

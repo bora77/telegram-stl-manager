@@ -1,5 +1,8 @@
 (()=>{
 const $=id=>document.getElementById(id);let images=[],imageIndex=0,opener;
+// Shared by artist info and queue/organizer views. A hidden tab ancestor also
+// hides a modal dialog, even after showModal() places it in the top layer.
+document.body.append($('history-modal'));
 const viewport=$('history-image-viewport'),pointers=new Map();let zoom=1,panX=0,panY=0;
 function paintZoom(){
  const image=$('history-image'),w=viewport.clientWidth,h=viewport.clientHeight,fit=Math.min(w/(image.naturalWidth||w||1),h/(image.naturalHeight||h||1));

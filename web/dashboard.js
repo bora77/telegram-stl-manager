@@ -135,17 +135,35 @@ async function refreshQueue(){
     document.getElementById('queue-files').textContent=`${queue.completed_files} / ${queue.total_files} files complete`;
     document.getElementById('history-summary').textContent=`${queue.history_completed||0} completed downloads in permanent history · retained when files move`;
     document.getElementById('queue-bytes').textContent=queue.total_files?bytes(queue.bytes_downloaded)+' / '+(queue.total_is_estimate?'≈ ':'')+bytes(total):checking?'Scanning before downloading':emptyFinished?'No data transferred':'No transfers yet';
-    const warnings=document.getElementById('run-warnings');warnings.replaceChildren();for(const text of queue.run.warnings||[])warnings.append(element('li',text));
     const corrupt=document.getElementById('corrupt-files'),badFiles=queue.files.filter(file=>file.corrupt_archive||['paused','failed','needs_review'].includes(file.state));
+    const cleanWarning=value=>String(value||'').replace(/\x1b\[[0-?]*[ -/]*[@-~]/g,'').replace(/[\x00-\x08\x0b-\x1f\x7f]/g,'').trim();
+    const otherWarnings=(queue.run.warnings||[]).filter(text=>!badFiles.some(file=>text.startsWith(file.creator+' · '+file.filename+': ')));
+    const warnings=document.getElementById('run-warnings');warnings.replaceChildren();for(const text of [...new Set(otherWarnings)])warnings.append(element('li',cleanWarning(text)));
+    document.getElementById('review-details').hidden=!otherWarnings.length;
+    document.getElementById('review-summary').textContent=`Other items needing review (${otherWarnings.length})`;
+    const expandedErrors=new Set([...corrupt.querySelectorAll('details[data-release][open]')].map(d=>d.dataset.release));
     corrupt.hidden=!badFiles.length;corrupt.replaceChildren();
-    for(const file of badFiles){
-      const row=element('div'),description=element('div'),actions=element('div');row.className='corrupt-file';actions.className='corrupt-actions';
-      description.append(element('strong',file.filename),element('small',file.corrupt_archive?'Archive data failed integrity checks. Redownload keeps the current copy locally; Ignore skips this Telegram attachment in future runs.':'Restart from zero resets this file’s progress and downloads a fresh copy. Completed files are kept.'));
+    const releaseErrors=new Map();
+    for(const file of badFiles){const key=JSON.stringify([file.topic_url||file.creator,file.release_month||file.filename]);if(!releaseErrors.has(key))releaseErrors.set(key,[]);releaseErrors.get(key).push(file)}
+    for(const files of releaseErrors.values()){
+      const row=element('div'),description=element('div');row.className='corrupt-file';
+      const first=files[0];description.append(element('strong',first.creator+' · '+(first.release_month||first.filename)));
+      const reasons=[...new Set(files.map(file=>cleanWarning(file.error).split('\n')[0].replace(/\s+7-Zip \d.*$/,'').replace(/(Local files retained\.|Downloaded parts were kept locally\.).*$/,'$1')||'Processing failed; inspect the file details.'))];
+      for(const reason of reasons)description.append(element('p',reason));
+      if(queue.active)description.append(element('small','Other releases are still running. Retry controls become available after the run finishes or you stop it.'));
+      const details=element('details'),summary=element('summary',files.length+' affected '+(files.length===1?'file':'files')+' · details and retry options');details.append(summary);
+      details.dataset.release=JSON.stringify([first.topic_url||first.creator,first.release_month||first.filename]);details.open=expandedErrors.has(details.dataset.release);
+      for(const file of files){
+      const item=element('div'),actions=element('div');actions.className='corrupt-actions';item.append(element('strong',file.filename));
+      const diagnostic=cleanWarning(file.error);if(diagnostic.includes('\n')){const log=element('details');log.append(element('summary','Technical details'),element('pre',diagnostic));item.append(log)}
       for(const [label,ignore] of (file.corrupt_archive?[['Redownload',false],['Ignore corrupt source',true]]:[['Restart from zero',false]])){
         const button=element('button',label);button.disabled=queue.active||!queue.can_resume||runRequestPending;
+        if(queue.active)button.title='Wait for this run to finish, or stop it first.';
         button.onclick=()=>corruptFileAction(queue.run.id,file.id,ignore,!file.corrupt_archive);actions.append(button);
       }
-      row.append(description,actions);corrupt.append(row);
+      item.append(actions);details.append(item);
+      }
+      description.append(details);row.append(description);corrupt.append(row);
     }
     const ignored=queue.ignored_files||[];document.getElementById('ignored-details').hidden=!ignored.length;
     document.getElementById('ignored-summary').textContent=`Ignored corrupt sources (${ignored.length})`;
@@ -178,7 +196,7 @@ async function refreshQueue(){
     const bandwidth=queue.bandwidth,bandwidthPanel=document.getElementById('bandwidth-panel');
     bandwidthPanel.hidden=!bandwidth;
     if(bandwidth){const rate=bandwidth.active_files?bandwidth.speed_bps:0,target=bandwidth.target_mbps,usage=rate==null?0:Math.min(100,Math.max(0,100*rate/(target*1e6)));document.getElementById('bandwidth-value').textContent=rate==null?'—':(rate/1e6).toFixed(1);document.getElementById('bandwidth-scale').textContent=target;document.getElementById('bandwidth-status').textContent=`${target} MB/s target`;document.getElementById('bandwidth-arc').setAttribute('stroke-dasharray',`${usage} 100`);document.getElementById('bandwidth-needle').style.transform=`rotate(${-90+1.8*usage}deg)`;document.getElementById('bandwidth-gauge').setAttribute('aria-label',`Combined download speed: ${speed(rate)}; target ${target} MB/s`)}
-    const list=document.getElementById('queue-list');list.replaceChildren();
+    const list=document.getElementById('queue-list'),queueExpanded=!!list.querySelector('details[open]');list.replaceChildren();
     const activeIds=new Set((scheduler?.transfers||[]).map(file=>file.id));
     for(const file of queue.files){
       if(activeIds.has(file.id))continue;
@@ -190,6 +208,12 @@ async function refreshQueue(){
         list.append(compactTransfer(file,details.join(' · ')));continue;
       }
       list.append(activeTransfer(file,[file.creator,file.state.replaceAll('_',' '),`${bytes(file.bytes_downloaded)} / ${file.total_is_estimate?'≈ ':''}${bytes(file.progress_total??file.bytes_total)}`,file.download_started_at?`${duration(file.download_seconds)} · average ${speed(file.download_average_bps)}`:speed(file.download_speed_bps)],file.bytes_downloaded,file.progress_total??file.bytes_total,'download progress'))
+    }
+    const queuedRows=[...list.children].filter(row=>!row.classList.contains('active-transfer'));
+    if(queuedRows.length>3){
+      const more=element('details'),summary=element('summary',`Show remaining ${queuedRows.length-3} queued files`);
+      more.className='queue-overflow';more.open=queueExpanded;more.append(summary,...queuedRows.slice(3));list.append(more);
+      more.ontoggle=()=>{summary.textContent=more.open?'Show only the first 3 queued files':`Show remaining ${queuedRows.length-3} queued files`};
     }
     const recent=document.getElementById('recent-transfers');recent.replaceChildren();for(const file of queue.recent_completed||[]){const details=['Moved to destination',bytes(file.bytes_total)];if(file.download_finished_at)details.push(`Download ${duration(file.download_seconds)} at ${speed(file.download_average_bps)}`);if(file.move_seconds!=null)details.push(`Move ${duration(file.move_seconds)} at ${speed(file.move_average_bps)}`);if(file.storage_summary)details.push('Stored archive set '+bytes(file.storage_summary.bytes));if(file.image_count!=null)details.push(`${file.image_count} images`);recent.append(compactTransfer(file,details.join(' · ')))}
   }catch{document.getElementById('run-detail').textContent='Cannot reach the local service. Last displayed progress may be out of date.'}

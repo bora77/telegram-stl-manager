@@ -125,6 +125,12 @@ from loading. Operations touching the same release files still wait safely.
   Collected links come from matched creator pages; blank entries mean the lookup
   could not establish a reliable match, not that the artist has no account.
 
+- **Latest Telegram release preview.** Open the info button in Telegram Artists
+  to see the latest posted archive, its Telegram link and clearly linked release
+  pictures. Pictures load on demand and remain cached for one hour; Refresh checks
+  again. Click a thumbnail to enlarge it. The preview uses your configured source
+  and does not subscribe the artist or save files into your release folders.
+
 - **Manage creator subscriptions.** Search the catalog, filter subscribed or
   unsubscribed creators, and choose a folder and starting month for each one.
   Select **All (archiving)** when you want the complete available collection.
@@ -238,7 +244,10 @@ Completed files are extracted and moved while other downloads continue. Parts
 of one archive wait for their companions. Failed items remain available for
 review while unrelated releases continue. The scheduler reserves remaining
 space for active transfers and remaining split-archive parts plus a 2 GiB margin and limits completed files
-waiting for processing to about 8 GiB (the final file may exceed that limit).
+waiting on disk for processing to 10% of available local space, with an 8–100 GiB
+range (the final file may exceed that limit). Local downloads can continue for
+the same release month while extraction and delivery run; final storage changes
+remain serialized per release.
 
 The target is not a rate cap. Target and adaptive-mode changes apply within
 five seconds during an existing run. Choose **One file at a time** to stop
@@ -532,11 +541,11 @@ multiple collages where appropriate. Existing collages and manual drafts are
 preserved. Collage failures leave downloads recorded and show a warning; Stop
 and Resume retain partial collage work without downloading the archives again.
 
-**Download history**, beneath each queue, shows that platform's downloads completed
-in the last 30 days, sorted by completion time, newest first. It does not add an
+**Download history**, beneath each queue, shows the latest completed download per
+artist in the last 30 days, sorted by completion time, newest first. It does not add an
 entry for artists whose last download is older than that window.
-Telegram history also includes organizer-recorded
-archives. Filter by artist or month, and click a saved collage thumbnail for a larger preview with
+Organizer-only records remain available for duplicate prevention but are excluded
+from this feed. Filter by artist or month, and click a saved collage thumbnail for a larger preview with
 previous/next controls. History remains recorded when files move or storage is
 offline; images are shown only when their saved release folder is accessible.
 The collage preview supports zoom buttons, mouse-wheel or touch-pinch zoom,

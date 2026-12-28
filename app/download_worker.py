@@ -321,17 +321,23 @@ class Worker:
         valid_hash=digest(inputs/filename)==checksum.hexdigest() if imported_without_hash else checksum.hexdigest()==row['sha256']
         if done!=row['bytes_total'] or not unchanged or not valid_hash:
             raise ExtractionError('Previously downloaded archive part failed checksum verification: '+filename)
-    def finish_pending(self,sub,month=None,keep_going=False):
-        groups={}
+    def finish_pending(self,sub,month=None,keep_going=False,ready_only=False):
+        groups={};processed=set()
         for record in self.pending:
             if record['sub']['topic_url']==sub['topic_url'] and (month is None or record['month']==month):
                 groups.setdefault((record['month'],self.archive_key(record['filename'],sub,record['month'])[0]),[]).append(record)
         for records in groups.values():
+            if ready_only:
+                key=self.archive_key(records[0]['filename'],sub,records[0]['month'])[0]
+                present={r['source_message_id'] for r in records}
+                expected=[item for owner,item,m in self.planned if owner['topic_url']==sub['topic_url'] and m==records[0]['month'] and self.archive_key(item['filename'],sub,m)[0]==key]
+                if any(i['source_message_id'] not in present and not self.history.was_downloaded(i['source_message_id']) for i in expected):continue
             try:self.finish_release(records)
             except Exception as error:
                 if self.stopped() or not keep_going:raise
                 self.warn(sub['creator']+' · '+records[0]['filename']+': '+str(error))
-        self.pending=[r for r in self.pending if r['sub']['topic_url']!=sub['topic_url'] or (month is not None and r['month']!=month)]
+            processed.update(r['id'] for r in records)
+        self.pending=[r for r in self.pending if r['id'] not in processed]
     def scan(self,sub):
         topic=sub['topic_url'];received=0;started=time.monotonic()
         def status(message):
@@ -454,6 +460,7 @@ class Worker:
                         def waiting():self.update('downloading','Waiting for organization of '+sub['creator']+' · '+month,current_creator=sub['creator'])
                         with release_lock(ROOT,self.run['download_directory'],sub['creator_folder'],month,self.stopped,waiting):
                             self.transfer(sub,item,month,downloaded=job.source)
+                            self.finish_pending(sub,month,keep_going=True,ready_only=True)
                     remaining[sub['topic_url'],month]-=1
                     if not remaining[sub['topic_url'],month]:
                         with release_lock(ROOT,self.run['download_directory'],sub['creator_folder'],month,self.stopped):

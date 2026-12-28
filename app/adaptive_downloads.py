@@ -4,6 +4,7 @@ Only this coordinator starts transfers. Each owns its CLI request and database
 metrics; the main worker alone extracts images, delivers files and edits run.json.
 """
 from collections import deque
+from contextlib import nullcontext
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -11,7 +12,6 @@ import shutil
 import threading
 import time
 
-from app.file_delivery import release_lock
 from app.release_images import volume_key
 from app.telegram_cli import CLIError, TelegramCLI, CLI_STATE, completed_transfer_receipt
 from app.transfer_metrics import TransferMeter
@@ -20,6 +20,7 @@ from app.disk_space import space_error, check_capacity, is_space_error
 WINDOW = 30
 MAX_TRANSFERS = 3
 READY_LIMIT = 8 * 1024**3
+MAX_READY_LIMIT = 100 * 1024**3
 DISK_RESERVE = 2 * 1024**3
 
 
@@ -62,13 +63,13 @@ class Job:
         return max(0, self.done - done) / elapsed if elapsed > 0 else 0.0
 
 
-def choose_job(jobs, now, target_bps, last_start, dc_rates, limit=MAX_TRANSFERS):
+def choose_job(jobs, now, target_bps, last_start, dc_rates, limit=MAX_TRANSFERS,ready_limit=READY_LIMIT):
     """Grow gradually; preserve an oldest-first lane alongside faster look-ahead."""
     active = [j for j in jobs if j.state == 'running']
-    blocked = {j.month_key for j in jobs if j.state in ('running', 'ready', 'processing')}
+    blocked = {j.month_key for j in jobs if j.state == 'running'}
     pending = [j for j in jobs if j.state == 'pending' and j.retry_at <= now and j.month_key not in blocked]
     if not pending or len(active) >= limit: return None
-    if sum(j.size for j in jobs if j.state in ('ready', 'processing')) >= READY_LIMIT: return None
+    if sum(j.size for j in jobs if j.state in ('ready', 'processing')) >= ready_limit: return None
     if active:
         # Ignore startup/probe noise and never launch more files at target speed.
         if now - last_start < WINDOW: return None
@@ -106,6 +107,7 @@ class AdaptiveDownloads:
         self.release_servers = {}
         self.last_start = float('-inf')
         self.message = 'Starting the saved download queue.'
+        self.ready_limit=READY_LIMIT
         self.status_path = self.root / 'data/download-scheduler.json'
         seen = set()
         for order, (sub, item, month) in enumerate(planned):
@@ -156,6 +158,8 @@ class AdaptiveDownloads:
         return {'batch_id': self.run['id'], 'active': active, 'updated_at': time.time(),
                 'target_mbps': self.target, 'enabled': self.enabled, 'max_transfers': MAX_TRANSFERS if self.enabled else 1,
                 'message': self.message, 'transfers': transfers,
+                'processing_buffer_limit':self.ready_limit,
+                'processing_buffer_bytes':sum(j.size for j in self.jobs if j.state in ('ready','processing')),
                 'ready_files': sum(j.state in ('ready', 'processing') and not j.error for j in self.jobs)}
 
     def _coordinate(self):
@@ -169,11 +173,15 @@ class AdaptiveDownloads:
                     with self.condition:
                         self.target = config.get('download_bandwidth_target_mbps', self.target)
                         self.enabled = config.get('adaptive_downloads', True)
+                        free=shutil.disk_usage(self.state).free
+                        self.ready_limit=min(MAX_READY_LIMIT,max(READY_LIMIT,max(0,free-DISK_RESERVE)//10))
                     settings_read = now
                 with self.condition:
                     if all(j.state == 'handled' for j in self.jobs): break
                     job = choose_job(self.jobs, now, self.target * 1e6, self.last_start, self.dc_rates,
-                                     MAX_TRANSFERS if self.enabled else 1)
+                                     MAX_TRANSFERS if self.enabled else 1,self.ready_limit)
+                    if job is None and any(j.state=='pending' for j in self.jobs) and sum(j.size for j in self.jobs if j.state in ('ready','processing'))>=self.ready_limit:
+                        self.message=f'Processing buffer full ({self.ready_limit/1024**3:.0f} GiB); downloads continue when processing frees space.'
                     if now-capacity_checked<1:job=None
                     if job:
                         capacity_checked=now
@@ -246,10 +254,9 @@ class AdaptiveDownloads:
     def _download(self, job):
         cli = None
         try:
-            # One artist/month stays serialized with organization and delivery.
-            # A busy month yields its slot so other months can continue.
-            with release_lock(self.root, self.run['download_directory'], job.sub['creator_folder'], job.month,
-                              self.stopped, blocking=False):
+            # Network transfers write only their private local staging. Shared
+            # release locks remain with extraction/delivery in the main worker.
+            with nullcontext():
                 if self.history.was_downloaded(job.item['source_message_id']) or self.reuse_staged(job):
                     with self.condition:
                         job.state, job.phase = 'ready', 'staged'

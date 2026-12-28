@@ -1,5 +1,7 @@
 {
   "files": [
+    "app/artist_release.py",
+    "tests/test_artist_release.py",
     "app/no_release.py",
     "tests/test_no_release.py",
     "tests/test_image_receipt_aliases.py",

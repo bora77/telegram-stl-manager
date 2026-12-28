@@ -194,6 +194,9 @@ class HistoryView:
         source_groups.sort(key=lambda g:(-g['completed_at'],g['artist'].casefold(),g['release']))
         now=time.time();cutoff=now-30*24*60*60
         recent=[g for g in source_groups if cutoff<=g['completed_at']<=now]
+        latest={}
+        for group in recent:latest.setdefault(group['artist_key'],group)
+        recent=list(latest.values())
         groups=[g for g in recent if (not search or search in (g['artist']+' '+g['release']).casefold()) and (not month or g['release']==month)]
         page=min(page,max(0,(len(groups)-1)//20));visible=groups[page*20:page*20+20];base=Path(self.store.config()['download_directory']).absolute()
         available=True;pending=False

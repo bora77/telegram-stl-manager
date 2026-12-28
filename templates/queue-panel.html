@@ -29,18 +29,21 @@
   <p id="download-speed" aria-live="polite"></p>
   </div>
   <small id="history-summary">Download history is retained when files are moved.</small>
-  <div id="corrupt-files" class="corrupt-files" hidden></div>
-  <details id="ignored-details" hidden><summary id="ignored-summary">Ignored corrupt sources</summary><ul id="ignored-files"></ul></details>
   <div id="parallel-panel" class="move-panel" hidden><strong>Active downloads</strong><div id="parallel-files"></div></div>
   <div id="extraction-panel" class="move-panel" hidden><strong id="extraction-title">Extracting release images locally</strong><progress id="extraction-progress" max="100" aria-label="Image extraction progress"></progress><p id="extraction-status" aria-live="polite"></p><small id="extraction-help">Images go into release_images inside the monthly release folder. Archive files remain intact.</small></div>
-  <div id="move-panel" class="move-panel" hidden><strong id="move-title">Moving to destination folder</strong><progress id="move-progress" max="100" value="0" aria-label="Move to destination progress"></progress><p id="move-status" aria-live="polite"></p><small>The local file is removed after destination verification and history recording.</small></div><details id="review-details"><summary id="review-summary">Items needing review</summary><ul id="run-warnings"></ul></details>
+  <div id="move-panel" class="move-panel" hidden><strong id="move-title">Moving to destination folder</strong><progress id="move-progress" max="100" value="0" aria-label="Move to destination progress"></progress><p id="move-status" aria-live="polite"></p><small>The local file is removed after destination verification and history recording.</small></div>
   <div id="queue-list"></div>
+  <div id="corrupt-files" class="corrupt-files" hidden></div>
+  <details id="review-details"><summary id="review-summary">Items needing review</summary><ul id="run-warnings"></ul></details>
+  <details id="ignored-details" hidden><summary id="ignored-summary">Ignored corrupt sources</summary><ul id="ignored-files"></ul></details>
   <details id="recent-details"><summary>Recently completed files</summary><div id="recent-transfers"></div></details>
   </div>
   </div>
 __HISTORY_PANEL__
 </section>
 <style>
+.queue-overflow{margin:12px 0}.queue-overflow>summary{cursor:pointer;color:#654091;padding:10px 0;font-weight:600}
+.corrupt-file details{margin-top:10px}.corrupt-file summary{cursor:pointer}.corrupt-file details>div{padding:10px 0}.corrupt-file pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow:auto;font-size:12px}.corrupt-file p{margin:8px 0}
 .disk-space-warning{padding:16px 18px;margin:0 0 18px;border:2px solid #b93434;border-radius:12px;background:#fff0ee;color:#922323;font-weight:600;line-height:1.6}.disk-space-warning[hidden]{display:none}
 #queue-details[hidden],#stop-downloads[hidden]{display:none!important}#queue-details:not([hidden]){animation:queue-reveal .25s ease-out}@keyframes queue-reveal{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:translateY(0)}}@media(prefers-reduced-motion:reduce){#queue-details:not([hidden]){animation:none}}
 .corrupt-files{margin:18px 0;padding:16px 18px;border:1px solid #e2c491;border-radius:12px;background:#fff8ec}.corrupt-file{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;padding:12px 0}.corrupt-file+.corrupt-file{border-top:1px solid #ecdfc7}.corrupt-file>div:first-child{flex:1;min-width:180px;overflow-wrap:anywhere}.corrupt-file strong{font-size:13px}.corrupt-actions{display:flex;gap:8px;flex-wrap:wrap}.corrupt-actions button{min-height:40px}.corrupt-file small{font-size:12px;line-height:1.5}#ignored-details{margin:18px 0;font-size:13px;color:#706879}

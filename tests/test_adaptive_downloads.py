@@ -57,12 +57,13 @@ class PolicyTests(unittest.TestCase):
         jobs = [active(job(i), 2) for i in range(1, 4)] + [job(4)]
         self.assertIsNone(ad.choose_job(jobs, 100, 28e6, 60, {}))
 
-    def test_oldest_lane_returns_and_processing_month_stays_exclusive(self):
+    def test_processing_month_allows_next_local_transfer(self):
         fast, oldest, newer = active(job(3, 4), 12, 'look_ahead'), job(1), job(2)
         self.assertIs(ad.choose_job([fast, oldest, newer], 100, 28e6, 60, {}), oldest)
         oldest.state = 'processing'
         same_month = job(4, month=oldest.month)
         self.assertIs(ad.choose_job([fast, oldest, same_month, newer], 100, 28e6, 60, {}), newer)
+        self.assertIs(ad.choose_job([oldest,same_month],100,28e6,60,{}),same_month)
 
     def test_known_faster_dc_and_archive_companions_win_extra_slots(self):
         jobs = [active(job(1), 9), job(2, 2), job(3, 4)]
@@ -75,6 +76,10 @@ class PolicyTests(unittest.TestCase):
 
 
 class CoordinatorTests(unittest.TestCase):
+    def setUp(self):
+        # These fixtures exercise transfers/storage, without a Telegram gallery.
+        self.enterContext(patch('app.download_collages.telegram_fallback',return_value=False))
+
     def simulate_drive_filling_during_download(self, destination_full):
         """Inject ENOSPC after real fixture bytes, never fill a real drive."""
         with tempfile.TemporaryDirectory() as tmp:
@@ -215,7 +220,7 @@ class CoordinatorTests(unittest.TestCase):
             self.assertTrue((state / '2').exists())
             self.assertFalse(json.loads(scheduler.status_path.read_text())['active'])
 
-    def test_organizer_busy_month_yields_to_other_month_then_rechecks_history(self):
+    def test_organizer_busy_month_does_not_block_local_download(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(ad, 'WINDOW', .02):
             root = Path(tmp); entries = [planned(1), planned(2, 4, '2026-02')]
             store, state, run = self.fixture(root, entries); calls = []
@@ -234,10 +239,8 @@ class CoordinatorTests(unittest.TestCase):
                 try:
                     with ThreadPoolExecutor(1) as pool:
                         ready = pool.submit(scheduler.next_ready).result(timeout=3)
-                    self.assertEqual(ready.item['source_message_id'], 2)
+                    self.assertEqual(ready.item['source_message_id'], 1)
                     scheduler.handled(ready)
-                    store.history.complete(scheduler.jobs[0].row_id, destination=root/'already.zip',
-                                           verified_size=entries[0][1]['bytes_total'], sha256='a'*64)
                 finally: lease.__exit__(None, None, None)
                 with ThreadPoolExecutor(1) as pool:
                     ready = pool.submit(scheduler.next_ready).result(timeout=4)
@@ -245,7 +248,7 @@ class CoordinatorTests(unittest.TestCase):
                 scheduler.thread.join(timeout=3)
                 self.assertFalse(scheduler.thread.is_alive())
                 self.assertIsNone(scheduler.next_ready())
-            self.assertEqual(calls, [2])
+            self.assertEqual(calls, [1,2])
 
     def test_disk_reservations_include_all_inflight_files(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(ad, 'WINDOW', .03), patch.object(ad, 'DISK_RESERVE', 0):

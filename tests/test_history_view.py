@@ -116,7 +116,7 @@ class HistoryTests(unittest.TestCase):
         for id,release in [('old-preview','Artist 2021-01'),('preview','Artist 2021-02'),('preview','../secret')]:
             with self.assertRaises(ValueError):self.view.organizer_gallery(id,release)
 
-    def test_recent_feed_uses_download_time_and_keeps_multiple_recent_releases(self):
+    def test_recent_feed_keeps_latest_download_per_artist(self):
         self.record(1,artist='Alpha',month='2026-11')
         self.record(2,artist='Alpha',month='2026-09')
         self.record(3,artist='Zulu',month='2026-10')
@@ -126,9 +126,9 @@ class HistoryTests(unittest.TestCase):
             for number,date in [(1,'2026-12-01 12:00:00'),(2,'2026-12-03 12:00:00'),(3,'2026-12-04 12:00:00'),(4,'2026-11-06 12:00:00'),(5,None)]:
                 db.execute('UPDATE downloads SET completed_at=? WHERE source_message_id=?',(date,number))
         groups=self.view.view({})['groups']
-        self.assertEqual([(g['artist'],g['release']) for g in groups],[('Zulu','2026-10'),('Alpha','2026-09'),('Alpha','2026-11')])
+        self.assertEqual([(g['artist'],g['release']) for g in groups],[('Zulu','2026-10'),('Alpha','2026-09')])
         self.assertGreater(groups[0]['completed_at'],groups[1]['completed_at'])
-        self.assertEqual(self.view.view({'month':['2026-11']})['total'],1)
+        self.assertEqual(self.view.view({'month':['2026-11']})['total'],0)
 
     def test_epochs_and_sqlite_dates_use_the_same_utc_order(self):
         value=completion_time('2026-12-01 10:00:00')

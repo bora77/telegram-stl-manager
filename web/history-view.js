@@ -19,7 +19,7 @@ async function load(refresh=false){
    $('history-backfill-progress').max=backfill.total||1;$('history-backfill-progress').value=backfill.done||0;
    if(running)backfillTimer=setTimeout(()=>{if(location.hash!=='#artists'&&!$('history-modal').open)load()},5000);
   }
-  $('history-status').textContent=`${data.total} releases · `+(data.window_days===30?'Last 30 days · ':'')+'Newest downloads first'+(data.storage_available?'':' · Storage unavailable; history is still available.');
+  $('history-status').textContent=`${data.total} artists · `+(data.window_days===30?'Last 30 days · ':'')+'Latest download per artist'+(data.storage_available?'':' · Storage unavailable; history is still available.');
   for(const release of data.groups){
    const card=node('article');card.className='history-card';const body=node('div');body.className='history-body';
    const line=node('div');line.className='history-headline';const artist=node('strong',release.artist);artist.title=release.artist;

@@ -20,6 +20,17 @@ from app.subscription_store import SubscriptionStore
 
 
 class WorkerImageTests(unittest.TestCase):
+    def test_complete_archive_processes_before_other_archives_in_same_month(self):
+        with tempfile.TemporaryDirectory() as temp:
+            worker,store,sub,state,base=self.setup_worker(Path(temp))
+            items=[{'filename':name,'source_message_id':mid} for mid,name in enumerate(['First.7z.001','First.7z.002','Second.7z.001','Second.7z.002'],1)]
+            worker.planned=[(sub,item,'2026-09') for item in items]
+            worker.pending=[{**item,'id':item['source_message_id'],'sub':sub,'month':'2026-09'} for item in items[:3]]
+            with patch.object(worker,'finish_release') as finish:
+                worker.finish_pending(sub,'2026-09',ready_only=True)
+                self.assertEqual([[r['id'] for r in call.args[0]] for call in finish.call_args_list],[[1,2]])
+            self.assertEqual([r['id'] for r in worker.pending],[3])
+
     def test_duplicate_pdfs_resume_independently_from_verified_staging(self):
         from unittest.mock import Mock
         import hashlib

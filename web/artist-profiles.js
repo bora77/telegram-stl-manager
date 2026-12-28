@@ -1,7 +1,7 @@
 (() => {
   const el=(tag,text)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;return n};
   const url=name=>'/api/artist-profiles/image?name='+encodeURIComponent(name)+'&library=__ARTIST_LIBRARY_REVISION__';
-  const cache=new Map();let current='',currentSources=[],generation=0;
+  const cache=new Map();let current='',currentSources=[],generation=0,releaseTimer;
   async function info(name){
     if(!cache.has(name))cache.set(name,fetch('/api/artist-profiles?name='+encodeURIComponent(name)).then(async r=>{const d=await r.json();if(!r.ok)throw Error(d.error);return d}));
     return cache.get(name);
@@ -18,11 +18,37 @@
   const heading=el('h2'),image=el('img');image.className='artist-profile-preview';
   const detail=el('p'),destinations=el('div'),status=el('p');status.setAttribute('role','status');
   const sources=el('section');sources.className='artist-source-details';
+  const latest=el('section');latest.hidden=true;latest.className='artist-latest-release';
+  const releaseHeading=el('h3','Latest posted Telegram release'),releaseStatus=el('p'),releaseDetails=el('p'),pictures=el('div'),refreshRelease=el('button','Refresh release');
+  refreshRelease.type='button';pictures.style.cssText='display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px';
+  latest.append(releaseHeading,releaseDetails,releaseStatus,pictures,refreshRelease);
   const input=el('input');input.type='file';input.accept='image/png,image/jpeg,image/webp';input.hidden=true;
   const buttons=el('div');buttons.className='artist-profile-actions';
   const upload=el('button','Upload replacement'),initials=el('button','Use initials'),restore=el('button','Restore collected logo'),close=el('button','Close');
-  buttons.append(upload,initials,restore,close);dialog.append(heading,image,detail,destinations,sources,input,buttons,status);
+  buttons.append(upload,initials,restore,close);dialog.append(heading,image,detail,destinations,sources,latest,input,buttons,status);
   document.body.append(dialog);
+  dialog.addEventListener('close',()=>{if(!dialog.open){clearTimeout(releaseTimer);generation++}});
+  async function releaseInfo(topic,token,check=true,force=false){
+    clearTimeout(releaseTimer);
+    try{
+      const request=async(post=false)=>{const response=await fetch('/api/artist-release'+(post?'':'?'+new URLSearchParams({topic})),post?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({topic,refresh:force})}:{cache:'no-store'});const data=await response.json();if(!response.ok)throw Error(data.error||'Release preview unavailable.');return data};
+      let data=await request();if(token!==generation||!dialog.open)return;
+      const render=()=>{
+        releaseDetails.replaceChildren();pictures.replaceChildren();
+        if(data.release){const link=el('a',data.release.month||data.release.filename);link.href=data.release.message_url;link.target='_blank';link.rel='noopener noreferrer';releaseDetails.append(link);releaseDetails.append(el('small',' · '+data.release.filename))}
+        releaseStatus.textContent=data.state==='loading'?'Checking Telegram…':data.error||(!data.release?'No release archives found.':!data.images?.length?(data.release.month?'No clearly linked release pictures found.':'The latest archive has no identifiable release month.'):'');
+        if(data.checked_at&&data.state!=='loading')releaseStatus.textContent+=(releaseStatus.textContent?' · ':'')+'Cached '+new Date(data.checked_at*1000).toLocaleString();
+        for(const [index,item] of (data.images||[]).entries()){
+          const button=el('button'),img=el('img');button.type='button';button.title='Enlarge release picture';button.style.cssText='padding:4px;min-width:0';img.src=item.thumbnail_url;img.alt=item.name;img.loading='lazy';img.style.cssText='display:block;width:100%;height:160px;object-fit:contain';button.append(img);
+          button.onclick=()=>window.CollageGallery?CollageGallery.open(data.images,index,button):window.open(item.url,'_blank','noopener');pictures.append(button);
+        }
+        refreshRelease.disabled=data.state==='loading';
+      };
+      render();
+      if(check&&(force||data.stale||data.state==='empty')){data=await request(true);if(token!==generation||!dialog.open)return;render()}
+      if(data.state==='loading')releaseTimer=setTimeout(()=>releaseInfo(topic,token,false),1500);
+    }catch(error){if(token===generation){releaseStatus.textContent=error.message;refreshRelease.disabled=false}}
+  }
   dialog.addEventListener('click',event=>{
     if(event.target!==dialog)return;
     const bounds=dialog.getBoundingClientRect();
@@ -32,8 +58,11 @@
     currentSources=sourceDetails;sources.replaceChildren();
     if(sourceDetails.length){sources.append(el('h3','Source details'));for(const entry of sourceDetails){const line=el('p');line.append(el('strong',entry.label+': '));if(entry.href&&/^(https?:|tg:)/.test(entry.href)){const link=el('a',entry.text||entry.href);link.href=entry.href;link.target='_blank';link.rel='noopener noreferrer';line.append(link)}else line.append(document.createTextNode(entry.text||''));sources.append(line)}}
     current=name;const token=++generation;heading.textContent=name;image.src=url(name)+'&v='+Date.now();image.alt=name+' logo';
+    clearTimeout(releaseTimer);pictures.replaceChildren();releaseDetails.replaceChildren();releaseStatus.textContent='Loading release preview…';
+    const topic=sourceDetails.find(entry=>entry.label==='Telegram topic')?.href;latest.hidden=!topic;
     detail.textContent='Loading profile…';destinations.replaceChildren();status.textContent='';restore.disabled=true;
     if(!dialog.open)dialog.showModal();
+    if(topic){refreshRelease.onclick=()=>releaseInfo(topic,token,true,true);releaseInfo(topic,token)}
     try{const d=await info(name);if(token!==generation)return;
       dialog.dataset.mode=d.mode;
       detail.textContent=d.mode==='upload'?'Your uploaded logo.':d.mode==='initials'?'Initials selected.':d.has_default?'Collected creator profile image.':'No reliably matched image collected; showing initials.';

@@ -282,6 +282,8 @@ def launch(manager,row,lock):
 def prepare_lane(manager,stop,failed):
     """One preparation lane can run alongside the single Telegram lane."""
     while not stop.is_set():
+        from app.activity_control import enabled
+        if not enabled(manager.root):return
         with queue_lock(manager).open('a') as gate:
             fcntl.flock(gate,fcntl.LOCK_EX)
             waiting=[(m,r) for m,r in pending(manager) if r.get('workflow') and not r.get('preparation_id')]
@@ -323,6 +325,8 @@ def drain(manager,lock_fd):
     thread=launch_preparer()
     try:
         while not failed.is_set():
+            from app.activity_control import enabled
+            if not enabled(manager.root):stop.set();return
             if not thread.is_alive() and not stop.is_set():raise RuntimeError('Release preparation worker stopped unexpectedly; saved queue retained.')
             row=None
             with queue_lock(manager).open('a') as gate:
@@ -468,7 +472,11 @@ def execute(manager,row,client=None):
             staged=[]
             # Snapshot the current release files, including deliberate local replacements.
             for source in sources:
-                target=work/source.name;shutil.copyfile(source,target)
+                from app.activity_control import require_enabled
+                require_enabled(manager.root);target=work/source.name
+                with source.open('rb') as incoming,target.open('wb') as outgoing:
+                    while block:=incoming.read(4*1024**2):
+                        require_enabled(manager.root);outgoing.write(block)
                 checksum=digest(target)
                 if source.stat().st_size!=target.stat().st_size or digest(source)!=checksum:raise ValueError('Release changed while staging. Retry when editing is finished.')
                 expected=next((o for o in plan.get('outputs',[]) if Path(o['path'])==source),{})
@@ -488,6 +496,8 @@ def execute(manager,row,client=None):
                 label=labels.get(info['source_name'],'Collage') if info['kind']=='collage' else None
                 info['caption']=naming.upload_caption(plan['title'],label)
         for index,info in enumerate(staged):
+            from app.activity_control import require_enabled
+            require_enabled(manager.root)
             if conversation:conversation.checkpoint()
             path=work/Path(info['path']).name
             photo=info['kind']=='collage'

@@ -44,7 +44,7 @@ def update_busy():
     if AVAILABILITY.running or (SETUP.child and SETUP.child.poll() is None):return True
     queue=STORE.queue()
     if queue.get('active') or queue.get('organizer_active') or MMF.busy() or GUMROAD.busy():return True
-    for name in ('worker.lock','organizer-worker.lock','mmf/worker.lock','mmf/upload.lock','mmf/cleanup.lock','gumroad/worker.lock','gumroad/upload.lock','gumroad/cleanup.lock','release-upload-worker.lock','collages/worker.lock','collages/auto-worker.lock','processing/active.lock','telegram-preview-images/worker.lock'):
+    for name in ('worker.lock','organizer-worker.lock','mmf/worker.lock','mmf/upload.lock','mmf/cleanup.lock','gumroad/worker.lock','gumroad/upload.lock','gumroad/cleanup.lock','release-upload-worker.lock','collages/worker.lock','collages/auto-worker.lock','processing/active.lock','telegram-preview-images/worker.lock','local-cleanup.lock'):
         path=ROOT/'data'/name
         if path.exists():
             with path.open('a') as lock:
@@ -53,6 +53,10 @@ def update_busy():
     return False
 
 UPDATER=Updater(ROOT,update_busy)
+from app.local_cleanup import LocalCleanup
+CLEANUP=LocalCleanup(STORE,update_busy)
+from app.activity_control import ActivityControl,enabled as activities_enabled,allows_action
+ACTIVITIES=ActivityControl(STORE,(MMF,GUMROAD),lambda:update_busy() or UPDATER.working)
 
 class Handler(SimpleHTTPRequestHandler):
     store = STORE
@@ -126,6 +130,12 @@ class Handler(SimpleHTTPRequestHandler):
             self.reply_json({'error':'Complete initial setup in Configuration first.','setup_required':True},403);return
         if path=='/api/setup':
             self.reply_json(SETUP.state());return
+        if path=='/api/activity-control':
+            self.reply_json(ACTIVITIES.status());return
+        if not activities_enabled(ROOT) and (path=='/api/history/image' or path=='/api/organizer/collages' or path=='/api/processing' or path.startswith('/api/collages/')):
+            self.reply_json({'error':'All activities are switched off. Turn on the master switch to load these files.','activities_paused':True},423);return
+        if path=='/api/local-cleanup':
+            self.reply_json(CLEANUP.status());return
         if path in ('/api/artist-release','/api/artist-release/image'):
             try:
                 query=parse_qs(urlsplit(self.path).query);topic=query.get('topic',[''])[0]
@@ -248,7 +258,7 @@ class Handler(SimpleHTTPRequestHandler):
             self.reply_json({'error':'Read and acknowledge the usage notice before continuing.'},403);return
         if SETUP.setup_required and not self.path.startswith('/api/updates/') and self.path not in ('/api/processing/remove','/api/processing/pair','/api/setup/acknowledge','/api/setup/complete','/api/setup/login','/api/setup/answer','/api/setup/source','/api/setup/share','/api/config','/api/mmf/login','/api/gumroad/login','/api/release-pad/destinations','/api/servers/refresh','/api/servers/retest'):
             self.reply_json({'error':'Complete initial setup in Configuration first.','setup_required':True},403);return
-        if self.path not in ('/api/artist-release','/api/telegram-preview/search','/api/telegram-preview/save') and self.path not in ('/api/processing/remove','/api/processing/pair','/api/mmf/file-status','/api/gumroad/file-status','/api/auto-download','/api/auto-download/tick','/api/gumroad/save','/api/gumroad/creators','/api/gumroad/check','/api/gumroad/download','/api/gumroad/redownload','/api/gumroad/resume','/api/gumroad/stop','/api/gumroad/prepare','/api/gumroad/images','/api/gumroad/package','/api/gumroad/upload','/api/gumroad/released','/api/gumroad/finish','/api/gumroad/release','/api/updates/check','/api/updates/install','/api/updates/settings','/api/release-pad/destinations','/api/artist-profiles','/api/setup/acknowledge','/api/setup/complete','/api/setup/login','/api/setup/answer','/api/setup/source','/api/setup/share','/api/mmf/login','/api/gumroad/login','/api/mmf/save','/api/mmf/creators','/api/mmf/check','/api/mmf/download','/api/mmf/redownload','/api/mmf/resume','/api/mmf/stop','/api/mmf/prepare','/api/mmf/images','/api/mmf/package','/api/mmf/upload','/api/mmf/released','/api/mmf/finish','/api/mmf/release','/api/availability/check','/api/subscriptions','/api/config','/api/run','/api/run/resume','/api/run/ignore','/api/stop','/api/organizer/confirm-match','/api/organizer/preview','/api/organizer/stop','/api/organizer/apply','/api/organizer/resume','/api/organizer/repair','/api/servers/refresh','/api/servers/retest','/api/collages/set','/api/collages/auto-fill','/api/collages/open','/api/collages/selection','/api/collages/layout','/api/collages/preview','/api/collages/export'):
+        if self.path not in ('/api/activity-control','/api/local-cleanup','/api/artist-release','/api/telegram-preview/search','/api/telegram-preview/save') and self.path not in ('/api/processing/remove','/api/processing/pair','/api/mmf/file-status','/api/gumroad/file-status','/api/auto-download','/api/auto-download/tick','/api/gumroad/save','/api/gumroad/creators','/api/gumroad/check','/api/gumroad/download','/api/gumroad/redownload','/api/gumroad/resume','/api/gumroad/stop','/api/gumroad/prepare','/api/gumroad/images','/api/gumroad/package','/api/gumroad/upload','/api/gumroad/released','/api/gumroad/finish','/api/gumroad/release','/api/updates/check','/api/updates/install','/api/updates/settings','/api/release-pad/destinations','/api/artist-profiles','/api/setup/acknowledge','/api/setup/complete','/api/setup/login','/api/setup/answer','/api/setup/source','/api/setup/share','/api/mmf/login','/api/gumroad/login','/api/mmf/save','/api/mmf/creators','/api/mmf/check','/api/mmf/download','/api/mmf/redownload','/api/mmf/resume','/api/mmf/stop','/api/mmf/prepare','/api/mmf/images','/api/mmf/package','/api/mmf/upload','/api/mmf/released','/api/mmf/finish','/api/mmf/release','/api/availability/check','/api/subscriptions','/api/config','/api/run','/api/run/resume','/api/run/ignore','/api/stop','/api/organizer/confirm-match','/api/organizer/preview','/api/organizer/stop','/api/organizer/apply','/api/organizer/resume','/api/organizer/repair','/api/servers/refresh','/api/servers/retest','/api/collages/set','/api/collages/auto-fill','/api/collages/open','/api/collages/selection','/api/collages/layout','/api/collages/preview','/api/collages/export'):
             self.reply_json({'error':'Unknown action.'},404);return
         if self.headers.get('Content-Type','').split(';')[0] != 'application/json':
             self.reply_json({'error':'Expected JSON.'},415);return
@@ -257,6 +267,12 @@ class Handler(SimpleHTTPRequestHandler):
             if not 0 < length <= (7_000_000 if self.path=='/api/artist-profiles' else 1_000_000):raise ValueError('Invalid request size.')
             payload=json.loads(self.rfile.read(length))
             if not isinstance(payload,dict):raise ValueError('Expected an object.')
+            if self.path=='/api/activity-control':
+                self.reply_json(ACTIVITIES.set(payload));return
+            if not allows_action(ROOT,self.path):
+                self.reply_json({'error':'All activities are switched off. Turn on the master switch to continue.','activities_paused':True},423);return
+            if self.path=='/api/local-cleanup':
+                self.reply_json(CLEANUP.start(payload));return
             if self.path=='/api/artist-release':
                 self.reply_json(ARTIST_RELEASE.start(payload));return
             if self.path in ('/api/telegram-preview/search','/api/telegram-preview/save'):

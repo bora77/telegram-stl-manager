@@ -91,7 +91,7 @@ class FirstRun:
     @contextlib.contextmanager
     def idle(self):
         with contextlib.ExitStack() as stack:
-            for name in ('operation.lock','worker.lock','organizer-worker.lock','mmf/worker.lock','gumroad/worker.lock','telegram-preview-images/worker.lock'):
+            for name in ('operation.lock','worker.lock','organizer-worker.lock','mmf/worker.lock','gumroad/worker.lock','telegram-preview-images/worker.lock','local-cleanup.lock'):
                 path=self.root/'data'/name;path.parent.mkdir(parents=True,exist_ok=True)
                 f=stack.enter_context(path.open('a'))
                 try:fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB)
@@ -152,6 +152,8 @@ class FirstRun:
         buffer='';deadline=time.monotonic()+300
         try:
             while self.child.poll() is None and time.monotonic()<deadline:
+                from app.activity_control import enabled
+                if not enabled(self.root):break
                 if not select.select([self.master],[],[],.2)[0]:continue
                 try:chunk=os.read(self.master,8192).decode('utf-8','replace')
                 except OSError:break

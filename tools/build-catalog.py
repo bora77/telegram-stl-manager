@@ -100,6 +100,7 @@ def app_layout(page):
     layout = layout.replace('__TASK_NOTIFICATIONS__', (root / 'web/task-notifications.js').read_text())
     library=root/'assets/artist-profiles/index.json'
     revision=str(library.stat().st_mtime_ns) if library.exists() else '0'
+    layout = layout.replace('__ACTIVITY_CONTROL__',(root/'web/activity-control.js').read_text())
     layout = layout.replace('__ARTIST_PROFILES__', (root / 'web/artist-profiles.js').read_text().replace('__ARTIST_LIBRARY_REVISION__',revision))
     for name in ('queue', 'artists', 'organize', 'collages', 'config', 'mmf', 'gumroad'):
         layout = layout.replace('__CURRENT_' + name.upper() + '__', 'aria-current="page"' if name == page else '')
@@ -148,7 +149,7 @@ pages = {
         .replace("__TABS__", (root / "web/tabs.js").read_text())
         .replace("__APP_LAYOUT__", app_layout('queue')),
     'mmf.html': (root / 'templates/mmf.html').read_text().replace('__APP_LAYOUT__', app_layout('mmf')).replace('__MMF_VIEW__', (root / 'web/mmf-view.js').read_text()).replace('__HISTORY_PANEL__',history_panel('MMF')),
-    'configuration.html': (root / 'templates/configuration.html').read_text().replace('__APP_LAYOUT__', app_layout('config')),
+    'configuration.html': (root / 'templates/configuration.html').read_text().replace('__LOCAL_CLEANUP__',(root/'web/local-cleanup.js').read_text()).replace('__APP_LAYOUT__', app_layout('config')),
     'whats-new.html': (root / 'templates/whats-new.html').read_text().replace('__APP_LAYOUT__', app_layout('news')).replace('__UPCOMING_FEATURES__', upcoming).replace('__VERSION_HISTORY__', history_html),
     'organizer.html': (root / 'templates/organizer.html').read_text().replace('__APP_LAYOUT__', app_layout('organize')).replace('__RULES__', (root / 'web/selection-rules.js').read_text()).replace('__COLLAGE_GALLERY__',collage_gallery()).replace('__TELEGRAM_PREVIEW__',telegram_preview()).replace('__ORGANIZER_GALLERY__',(root/'web/organizer-gallery.js').read_text()),
     'collages.html': (root / 'templates/collages.html').read_text().replace('__APP_LAYOUT__', app_layout('collages')).replace('__COLLAGE_VIEW__', (root / 'web/collage-view.js').read_text()),

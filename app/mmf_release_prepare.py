@@ -30,6 +30,8 @@ def save(manager, plan):
 @remote_checks
 def cleanup_published_sources(manager,plan):
     """Remove only unchanged, packaged originals after confirmed publication."""
+    from app.activity_control import cancellation
+    cancelled=cancellation(manager.root,manager.stopped)
     if not plan.get('publication') or not plan.get('items') or not plan.get('outputs'):return
     try:
         with release_lock(manager.root,plan['base'],plan['folder'],plan['release_folder']):
@@ -50,6 +52,7 @@ def cleanup_published_sources(manager,plan):
             total=sum(r['size'] for r in checks);checked=0;started=time.monotonic();last=[0]
             progress={'state':'running','message':'Verifying files before source cleanup.','bytes':0,'total':total,'checked_files':0,'total_files':len(checks),'removed_files':0,'source_files':len(sources)}
             def report(force=False):
+                if cancelled():raise ValueError('Source cleanup paused; remaining files are retained.')
                 now=time.monotonic()
                 if force or now-last[0]>=.25:
                     progress['speed_mbps']=round(progress['bytes']/max(now-started,.001)/1e6,2)
@@ -607,6 +610,22 @@ def execute(manager,plan):
             deliver(path,plan['base'],plan['folder'],plan['release_folder'],path.name,moving,subdirectories=('release_images',),release_directory=plan['release_folder'])
         require_release_collage(release_archive,action='making the release')
         plan.update(state='complete',metadata_privacy=metadata_privacy,stl_cleaner=cleaner,cotton_level=cotton_level,compression_level=compression,volume_bytes=volume_bytes,outputs=outputs,directory=str(Path(plan['base'])/plan['folder']/plan['release_folder']/Path(*sub)),completed_at=time.time(),collage_included=True)
+        save(manager,plan)
+        # deliver() has verified the final archives, and the complete plan is
+        # durable. Local packed archives are now redundant; keep tiny receipts.
+        from app.local_cleanup import clean_plan
+        cleanup_report=[0]
+        def cleanup_progress(stage,done,total):
+            if manager.stopped():raise ValueError('Local cleanup paused; remaining copies are retained.')
+            if time.monotonic()-cleanup_report[0]>.5 or done==total:
+                manager.progress(phase='moving',message='Cleaning local package copies · '+plan['title'],bytes=done,expected=total,progress_unit='bytes')
+                cleanup_report[0]=time.monotonic()
+        try:
+            result=clean_plan(manager.root,getattr(manager,'provider','mmf'),plan,delete=True,delivered=True,progress=cleanup_progress)
+            plan['local_package_cleanup']={'state':'complete','removed_bytes':result['removed_bytes']}
+        except (OSError,ValueError) as error:
+            plan['local_package_cleanup']={'state':'warning','message':str(error)}
+            manager.progress(warnings=['Release saved; local package cleanup needs retry: '+str(error)])
         save(manager,plan)
         manager.progress(phase='complete',message=plan['title']+' prepared',bytes=100,expected=100)
         if remote_outputs:

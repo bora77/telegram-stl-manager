@@ -45,7 +45,7 @@
         refreshRelease.disabled=data.state==='loading';
       };
       render();
-      if(check&&(force||data.stale||data.state==='empty')){data=await request(true);if(token!==generation||!dialog.open)return;render()}
+      if(window.activitiesEnabled!==false&&check&&(force||data.stale||data.state==='empty')){data=await request(true);if(token!==generation||!dialog.open)return;render()}
       if(data.state==='loading')releaseTimer=setTimeout(()=>releaseInfo(topic,token,false),1500);
     }catch(error){if(token===generation){releaseStatus.textContent=error.message;refreshRelease.disabled=false}}
   }

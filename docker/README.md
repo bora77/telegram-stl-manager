@@ -198,6 +198,12 @@ for an ordinary update.
 
 Keep the application data volume on local storage; the download destination may be a NAS. Download history uses SQLite WAL mode. Use SQLite's backup API for live backups, or stop the container before copying its complete data volume. Do not copy only a live `.sqlite3` file or delete `-wal`/`-shm` sidecars.
 
+Use the top-right **All activities** switch before disconnecting network storage. Wait for STOPPING to become OFF. This setting persists in the data volume. Turning On allows new tasks and scheduled checks again; paused tasks require manual Resume. It does not change host or container network permissions.
+
+Separate mounts for Telegram's transfer cache and processing staging are supported: the downloader verifies a copied payload and saves its staging receipt before removing the cached original. An older run stopped by `Invalid cross-device link` can Resume after updating; no extra container privileges are needed.
+
+Completed MMF/Gumroad packaging removes its verified duplicate local package archives. Use **Configuration → Local package cleanup** to preview and remove older verified leftovers from the data volume while other work is idle. Destination archives, useful site caches, unfinished downloads and recovery backups are kept.
+
 Telegram downloads can stage files while image processing and delivery continue. The waiting-file buffer lives in the data volume and uses 10% of available local space, bounded to 8–100 GiB; normal free-space and split-archive reservations still apply. This buffer does not reserve RAM.
 
 The app announces a new version once, with all release notes since your installed

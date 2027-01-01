@@ -151,6 +151,16 @@ async function refreshQueue(){
       const reasons=[...new Set(files.map(file=>cleanWarning(file.error).split('\n')[0].replace(/\s+7-Zip \d.*$/,'').replace(/(Local files retained\.|Downloaded parts were kept locally\.).*$/,'$1')||'Processing failed; inspect the file details.'))];
       for(const reason of reasons)description.append(element('p',reason));
       if(queue.active)description.append(element('small','Other releases are still running. Retry controls become available after the run finishes or you stop it.'));
+      if(first.release_month){
+        const broken=element('button','Mark release broken');broken.disabled=queue.active||!queue.can_resume||runRequestPending;
+        broken.onclick=async()=>{
+          if(!confirm('Mark '+first.creator+' · '+first.release_month+' as broken?\nAll unfinished files currently known for this release will be excluded from retries and automatic downloads. Local files are retained. Newly uploaded replacements can still be detected.'))return;
+          runRequestPending=true;broken.disabled=true;
+          try{await api('/api/run/ignore',{run_id:queue.run.id,mark_broken:true,topic_url:first.topic_url,release_month:first.release_month})}
+          catch(error){document.getElementById('run-detail').textContent=error.message}
+          finally{runRequestPending=false;await refreshQueue()}
+        };description.append(broken);
+      }
       const details=element('details'),summary=element('summary',files.length+' affected '+(files.length===1?'file':'files')+' · details and retry options');details.append(summary);
       details.dataset.release=JSON.stringify([first.topic_url||first.creator,first.release_month||first.filename]);details.open=expandedErrors.has(details.dataset.release);
       for(const file of files){
@@ -166,8 +176,16 @@ async function refreshQueue(){
       description.append(details);row.append(description);corrupt.append(row);
     }
     const ignored=queue.ignored_files||[];document.getElementById('ignored-details').hidden=!ignored.length;
-    document.getElementById('ignored-summary').textContent=`Ignored corrupt sources (${ignored.length})`;
-    document.getElementById('ignored-files').replaceChildren(...ignored.map(file=>element('li',file.creator+' · '+file.filename)));
+    document.getElementById('ignored-summary').textContent=`Skipped uploads (${ignored.length})`;
+    document.getElementById('ignored-files').replaceChildren(...ignored.map(file=>{
+      const line=element('li',file.creator+' · '+file.filename+' '),restore=element('button','Allow retry');
+      restore.disabled=queue.active||runRequestPending;restore.onclick=async()=>{
+        runRequestPending=true;restore.disabled=true;
+        try{await api('/api/run/ignore',{run_id:queue.run.id,restore:true,file_ids:[file.id]})}
+        catch(error){document.getElementById('run-detail').textContent=error.message}
+        finally{runRequestPending=false;await refreshQueue()}
+      };line.append(restore);return line;
+    }));
     const moving=queue.worker_state==='copying';document.getElementById('move-panel').hidden=!moving;
     const extracting=queue.worker_state==='extracting';document.getElementById('extraction-panel').hidden=!extracting;
     const extraction=queue.run;

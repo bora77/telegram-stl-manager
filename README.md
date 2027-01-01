@@ -116,6 +116,30 @@ from loading. Operations touching the same release files still wait safely.
 
 ## What it can do
 
+- **Master activity switch.** Use **All activities** at the top right before
+  travelling. Off blocks new checks, downloads, uploads and processing, and asks
+  running work to stop safely. Wait for STOPPING to become OFF before disconnecting
+  storage. The setting survives restarts. On enables activity again; resume paused
+  jobs manually from their queues. Platform auto-download choices remain saved.
+
+Telegram's download cache and processing staging may be on separate mounts.
+The handoff uses a verified copy when a direct move is unavailable, and removes
+the cache payload only after the staging receipt is saved. Resume reuses the
+completed download; account or filesystem permissions do not need widening.
+
+- **Local package cleanup.** Completed MMF/Gumroad packaging removes redundant
+  local packed archives after verified delivery and saved release records.
+  Configuration → Local package cleanup checks older leftovers and previews
+  reclaimable space before removal. It keeps site caches, recovery backups,
+  unfinished downloads and final destination files.
+
+- **Exclude a broken release.** In a stopped or failed Telegram queue, use
+  **Mark release broken** on its warning card. This skips all unfinished uploads
+  currently known for that artist/month without deleting local files or marking
+  them downloaded. These upload identities stay excluded on future checks;
+  newly uploaded replacements can still be detected. Use **Allow retry** under
+  **Skipped uploads** in the saved run to restore an excluded upload.
+
 - **Artist logos and creator links.** A collected library covers the catalog,
   with initials where no confident image match is available. Click an artist's
   logo or **Creator links / logo** to open its Patreon, MyMiniFactory, Cults or

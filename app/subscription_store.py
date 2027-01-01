@@ -158,6 +158,10 @@ class SubscriptionStore:
         data['local_download_directory']=str(self.root/'downloads')
         from app.telegram_cli import server_view
         data.update(telegram_servers=server_view(self.root),download_backend='cli')
+        from app.activity_control import enabled
+        if not enabled(self.root):
+            data.update(folders=sorted({s['creator_folder'] for s in self.read()['subscriptions'] if s.get('creator_folder')}),available=False,activities_paused=True)
+            return data
         try:
             with os.scandir(data['download_directory']) as entries:
                 data['folders']=sorted((e.name for e in entries if e.is_dir(follow_symlinks=False) and not e.name.startswith('- !') and e.name.casefold()!=PROCESSING_FOLDER),key=str.casefold)
@@ -272,7 +276,8 @@ class SubscriptionStore:
         from app.disk_space import local_status, destination_status, is_space_error
         from app.telegram_cli import CLI_STATE
         storage=local_status(CLI_STATE)
-        storage['destination']=destination_status(run.get('download_directory') or self.config()['download_directory'])
+        from app.activity_control import enabled
+        storage['destination']=destination_status(run.get('download_directory') or self.config()['download_directory'],allow_check=enabled(self.root))
         storage['error']=next((m for m in [run.get('message',''),*run.get('warnings',[])] if is_space_error(m)),None) if run['state'] in ('failed','stopped','interrupted','needs_review') else None
         retry_waiting=not active and connection_retry_eligible(run,self.history) and not (self.root/'data/stop-request').exists()
         return {**queue,'can_cancel_retry':retry_waiting,'storage':storage,'bandwidth':bandwidth,'scheduler':scheduler,'worker_state':run['state'],

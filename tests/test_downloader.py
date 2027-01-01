@@ -384,6 +384,18 @@ class ResumeTests(unittest.TestCase):
             q=store.history.queue(run['id'],progress_ids=result['restart_progress_ids'])
             self.assertEqual((q['bytes_downloaded'],q['completed_files'],q['total_files']),(0,0,1))
 
+    def test_mark_broken_release_skips_current_uploads_and_retains_files(self):
+        with tempfile.TemporaryDirectory() as temp:
+            store,state,cli,run,item,row,staging,cache=self.corrupt_fixture(Path(temp))
+            with store.history.connect() as db:db.execute("UPDATE downloads SET error='Missing volume' WHERE id=?",(row['id'],))
+            other=store.history.register(source_message_id=202,creator='Example',topic_url=item['topic_url'],filename='Other.zip',bytes_total=10,release_month='2026-10',batch_id=run['id'])
+            store.runs.ignore_corrupt({'run_id':run['id'],'mark_broken':True,'topic_url':item['topic_url'],'release_month':'2026-09'})
+            self.assertTrue(store.history.should_skip(201));self.assertFalse(store.history.was_downloaded(201))
+            self.assertFalse(store.history.should_skip(202));self.assertTrue(staging.is_dir());self.assertTrue(cache.is_dir())
+            with self.assertRaises(ValueError):store.runs.ignore_corrupt({'run_id':run['id'],'mark_broken':True,'topic_url':'foreign','release_month':'2026-10'})
+            store.runs.ignore_corrupt({'run_id':run['id'],'restore':True,'file_ids':[row['id']]})
+            self.assertFalse(store.history.should_skip(201));self.assertFalse(store.history.was_downloaded(201))
+
     def test_ignore_corrupt_source_finishes_run_without_claiming_download_or_removing_file(self):
         from app import download_worker
         with tempfile.TemporaryDirectory() as temp,patch('app.run_manager.subprocess.Popen') as launch:

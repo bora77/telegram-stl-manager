@@ -78,7 +78,8 @@ def after_upload(manager,plan,upload):
     naming=config.get('storage_naming_template','')
     if (mode=='off' and not naming) or upload.get('state')!='complete':return
     stop_key='storage_stop:'+plan['id'];manager.put(stop_key,False)
-    stopped=lambda:manager.get(stop_key,False)
+    from app.activity_control import cancellation
+    stopped=cancellation(manager.root,lambda:manager.get(stop_key,False))
     work=manager.directory/'storage'/plan['id'];work.mkdir(parents=True,exist_ok=True)
     def progress(**kw):
         if stopped():raise ValueError('Storage preparation stopped; uploaded archive retained.')

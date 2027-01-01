@@ -33,6 +33,15 @@ def damaged_image_zip(path):
 
 
 class ExtractionTests(unittest.TestCase):
+    def test_zip_multiline_comment_uses_structured_metadata(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp);archive=root/'release.zip'
+            with zipfile.ZipFile(archive,'w') as output:
+                entry=zipfile.ZipInfo('preview.jpg');entry.comment=b'First line\nSecond line'
+                output.writestr(entry,b'preview bytes')
+            images=extract_images(archive,root/'work')
+            self.assertEqual([p.read_bytes() for p in images],[b'preview bytes'])
+
     def test_numbered_standalone_rar_requires_explicit_volume_metadata(self):
         from app.release_images import standalone_rar
         for header,expected in [

@@ -239,6 +239,7 @@ def _command_once(args, work, stopped, tick=lambda: None, percent=None, *, execu
             if len(output) > MAX_LISTING:raise ExtractionError('Archive listing is too large to process safely.')
             text = output.decode('utf-8', errors='strict')
             if child.returncode==8:raise ArchiveMemoryError('Archive operation exceeded its memory allowance; original files retained.')
+            if child.returncode<0:raise ExtractionError(f'7-Zip crashed (signal {-child.returncode}) while reading the archive. This is a decoder failure, not proof of a damaged download. Local files retained.')
             if child.returncode:
                 raise archive_error(text,args[-1])
             pulse()
@@ -251,12 +252,14 @@ def _command_once(args, work, stopped, tick=lambda: None, percent=None, *, execu
 def listing(archive, work, stopped, tick=lambda: None):
     native_zip=False
     try:text = command(['l', '-slt', '-bd', '-p-', '--', str(archive)], work, stopped, tick)
-    except UnicodeDecodeError:
-        # Some ZIPs store legacy filename bytes which 7-Zip prints unchanged.
-        # Read their central directory using the ZIP encoding rules, and stream
-        # selected members by exact identity instead of lossy text selectors.
+    except UnicodeDecodeError:text=None
+    # Fall back to structured ZIP metadata for legacy filenames or multiline
+    # comments, retaining normal 7-Zip recovery for damaged ZIP indexes.
+    ambiguous=text is not None and '----------\n' in text and any(line and ' = ' not in line for line in text.split('----------\n',1)[1].splitlines())
+    if text is None or ambiguous and zipfile.is_zipfile(archive):
         if not zipfile.is_zipfile(archive):raise ExtractionError('Archive listing has unreadable filename encoding; local archive retained.')
-        native_zip=True;blocks=[]
+        native_zip=True
+        blocks=[]
         with zipfile.ZipFile(archive) as source:
             for info in source.infolist():
                 name=info.orig_filename;mode=(info.external_attr>>16)&0xffff
@@ -266,6 +269,7 @@ def listing(archive, work, stopped, tick=lambda: None):
         text='Type = zip\n----------\n'+'\n\n'.join(blocks)
     if '----------\n' not in text:raise ExtractionError('Archive contents could not be identified.')
     header, members = text.split('----------\n', 1)
+    if re.search(r'^Headers Error$',header,re.M):raise ExtractionError('7-Zip reports damaged archive headers. Local files retained; this release needs review.')
     # 7-Zip can successfully detect an archive whose extension is wrong. Its
     # trailing warning count is a report footer, not another archive member.
     if re.search(r'^Open WARNING: Cannot open the file as \[[^\]\r\n]+\] archive$', header, re.M):

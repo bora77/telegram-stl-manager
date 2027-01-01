@@ -75,6 +75,8 @@ class Updater:
             self.state={'phase':'idle','message':'Docker update reservation released.'}
             return {'reserved':False,'busy':False}
     def request(self,url,binary=False):
+        from app.activity_control import require_enabled
+        require_enabled(self.root)
         if not url.startswith('https://api.github.com/'):raise ValueError('Invalid GitHub asset URL.')
         headers={'User-Agent':'Telegram-STL-Manager-Updater','Accept':'application/octet-stream' if binary else 'application/vnd.github+json','X-GitHub-Api-Version':'2026-03-10'}
         token=self.settings().get('token')

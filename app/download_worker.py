@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Finite manual subscription batch using the standalone Telegram CLI."""
 import fcntl
+import errno
 import hashlib
 import json
 import os
@@ -30,10 +31,24 @@ class Worker:
         self.archive_versions={};self.selected_archive_ids={}
         self.plan=DownloadPlan(self.store,self.run)
     def archive_key(self,name,sub,month):
+        name=self.processing_name(name,sub,month)
         match=re.fullmatch(r'(.+)[ _.-](\d+)\.rar',name,re.I)
         if match and (sub['topic_url'],month,match[1].casefold()) in self.numbered_rars:
             return 'numbered-rar:'+match[1].casefold(),int(match[2])
         return volume_key(name)
+    def processing_name(self,name,sub,month):
+        return getattr(self,'part_aliases',{}).get((sub['topic_url'],month,name),name)
+    def prepare_part_aliases(self):
+        """Repair separator-only split ZIP/7z names when every part is unique."""
+        groups={};self.part_aliases={}
+        for sub,item,month in self.planned:
+            match=re.fullmatch(r'(.+\.(?:zip|7z))\.(\d{3})',item['filename'],re.I)
+            if match:groups.setdefault((sub['topic_url'],month,re.sub(r'[ _]+',' ',match[1]).casefold()),[]).append((item['filename'],match[1],int(match[2])))
+        for (topic,month,_),parts in groups.items():
+            indexes=[p[2] for p in parts]
+            if len(parts)<2 or sorted(indexes)!=list(range(1,len(parts)+1)):continue
+            stem=next(p[1] for p in parts if p[2]==1)
+            for name,_,index in parts:self.part_aliases[topic,month,name]=stem+f'.{index:03}'
     def discover_numbered_rar(self,record,error):
         # A bare number can also label an independent release. Only group it
         # when 7-Zip explicitly identifies a companion of this outer archive.
@@ -46,7 +61,9 @@ class Worker:
         if not any(r['id']==record['id'] for r in self.pending):self.pending.append(record)
         with self.history.connect() as db:db.execute("UPDATE downloads SET state='queued',error=NULL,bytes_downloaded=? WHERE id=?",(record['staged'].stat().st_size,record['id']))
         self.update('downloading','Archive part ready locally; collecting the remaining parts · '+record['filename'])
-    def stopped(self):return (ROOT/'data/stop-request').exists()
+    def stopped(self):
+        from app.activity_control import enabled
+        return (ROOT/'data/stop-request').exists() or not enabled(self.store.root)
     def verification_progress(self,phase,message,done,total):
         self.update(self.run.get('state','extracting'),message)
     def update(self,state,message,**extra):
@@ -108,8 +125,31 @@ class Worker:
                     elif kind=='download_finished':
                         self.update('downloading','Verifying downloaded file · '+filename)
                 source=downloaded if downloaded is not None else self.telegram.download(item,progress,self.stopped,cli_status)
-                os.rename(source,staged)
+                copied_source=None
+                try:os.rename(source,staged)
+                except OSError as error:
+                    if error.errno!=errno.EXDEV:raise
+                    info=source.stat();copied_source=(info.st_dev,info.st_ino,info.st_size,info.st_mtime_ns,info.st_ctime_ns)
+                    # Isolated runtime views can put the two local stores on
+                    # different mounts. Keep the CLI copy until delivery and
+                    # the staging receipt are durable; cleanup_transfer follows.
+                    staging_started=time.monotonic();last_staging=[0]
+                    def staging_progress(done,total):
+                        if self.stopped():raise WorkerError('Stopped while staging; downloaded source retained.')
+                        now=time.monotonic()
+                        if now-last_staging[0]<.5 and done!=total:return
+                        last_staging[0]=now;elapsed=now-staging_started
+                        self.update('copying','Staging downloaded file for processing · '+filename,
+                                    copy_filename=filename,copy_bytes=done,copy_total=total,move_stage='staging',
+                                    move_seconds=elapsed,move_speed_bps=done/elapsed if elapsed>0 else None)
+                    deliver(source,STATE,'staging',month,filename,staging_progress,
+                            release_directory=str(item_id))
                 self.store.atomic_write(receipt,{'message_url':item['message_url'],'size':staged.stat().st_size,'sha256':digest(staged)})
+                if copied_source is not None:
+                    info=source.stat()
+                    if (info.st_dev,info.st_ino,info.st_size,info.st_mtime_ns,info.st_ctime_ns)!=copied_source:
+                        raise WorkerError('Downloaded source changed while staging; both copies retained for review.')
+                    source.unlink()
                 if hasattr(self.telegram,'cleanup_transfer'):self.telegram.cleanup_transfer(item)
             proof=json.loads(receipt.read_text())
             if proof['message_url']!=item['message_url'] or staged.stat().st_size!=proof['size']:raise WorkerError('Staged file does not match its download receipt.')
@@ -205,8 +245,11 @@ class Worker:
                 with tempfile.TemporaryDirectory(prefix='release-work-',dir=STATE/'staging') as temporary:
                     work=Path(temporary);inputs=work/'inputs';inputs.mkdir()
                     for record in records:
-                        os.link(record['staged'],inputs/record['filename'])
-                    for companion in companions:self.stage_completed_part(companion,inputs,sub,month)
+                        os.link(record['staged'],inputs/self.processing_name(record['filename'],sub,month))
+                    for companion in companions:
+                        self.stage_completed_part(companion,inputs,sub,month)
+                        alias=self.processing_name(companion['filename'],sub,month)
+                        if alias!=companion['filename']:os.rename(inputs/companion['filename'],inputs/alias)
                     if key(first)[0].startswith('numbered-rar:'):
                         header,_=listing(inputs/first,work,self.stopped)
                         volumes=re.search(r'^Volumes = (\d+)$',header,re.M)
@@ -223,7 +266,7 @@ class Worker:
                         label={'listing':'Reading archive contents','checking_parts':'Checking split archive integrity','extracting':'Extracting release images','complete':'Image extraction complete'}[stage]
                         self.update('extracting',label+' · '+first,current_creator=sub['creator'],extraction_stage=stage,images_done=count,images_total=total,extraction_bytes=done,extraction_total=expected,extraction_seconds=now-started)
                     from app.processing_tasks import context
-                    images=extract_images(inputs/first,work/'images',extraction_progress,self.stopped,processing=context(self.store,inputs=[inputs/name for name in names],base=self.run['download_directory'],status=lambda phase,message,done,total:self.update('extracting',message,extraction_stage=phase,extraction_bytes=done,extraction_total=total)))
+                    images=extract_images(inputs/self.processing_name(first,sub,month),work/'images',extraction_progress,self.stopped,processing=context(self.store,inputs=[inputs/self.processing_name(name,sub,month) for name in names],base=self.run['download_directory'],status=lambda phase,message,done,total:self.update('extracting',message,extraction_stage=phase,extraction_bytes=done,extraction_total=total)))
                     manifest=[]
                     with image_delivery_batch():
                         for image in images:
@@ -247,10 +290,13 @@ class Worker:
                     self.update('extracting',values.get('message','Preparing final storage copy')+' · '+first,storage_progress=values,current_creator=sub['creator'])
                 with tempfile.TemporaryDirectory(prefix='storage-inputs-',dir=STATE/'staging') as temporary:
                     inputs=Path(temporary)
-                    for record in records:os.link(record['staged'],inputs/record['filename'])
-                    for companion in companions:self.stage_completed_part(companion,inputs,sub,month)
+                    for record in records:os.link(record['staged'],inputs/self.processing_name(record['filename'],sub,month))
+                    for companion in companions:
+                        self.stage_completed_part(companion,inputs,sub,month)
+                        alias=self.processing_name(companion['filename'],sub,month)
+                        if alias!=companion['filename']:os.rename(inputs/companion['filename'],inputs/alias)
                     from app.processing_tasks import context
-                    outputs,report=prepare(inputs/first,storage_work,identity,mode,config,storage_progress,self.stopped,processing=context(self.store,inputs=[inputs/r['filename'] for r in records+companions],config=config,base=self.run['download_directory']))
+                    outputs,report=prepare(inputs/self.processing_name(first,sub,month),storage_work,identity,mode,config,storage_progress,self.stopped,processing=context(self.store,inputs=[inputs/self.processing_name(r['filename'],sub,month) for r in records+companions],config=config,base=self.run['download_directory']))
                     if report['converted']:
                         from app.storage_naming import names as storage_names
                         target_names=storage_names(outputs,sub['creator_folder'],month,config)
@@ -267,7 +313,7 @@ class Worker:
                 self.update('extracting','Storage preparation complete.',storage_progress=None)
             if not delivered:
                 from app.storage_naming import names as storage_names
-                target_names=storage_names([r['filename'] for r in records],sub['creator_folder'],month,config)
+                target_names=storage_names([self.processing_name(r['filename'],sub,month) for r in records],sub['creator_folder'],month,config)
                 for record,target_name in zip(records,target_names):
                     result=self.move_one(record['staged'],sub,month,target_name)
                     delivered.append(dict(result,id=record['id']))
@@ -489,6 +535,7 @@ class Worker:
             scans=list(self.run.get('scan_warnings',[])) if self.run.get('availability_checked_at') else []
             self.run.update(plan_version=1,creator_results=[],creators_done=0,creators_checked=0,warnings=list(scans),scan_warnings=list(scans))
             self.prepare_plan()
+            self.prepare_part_aliases()
             if getattr(self.telegram,'use_service',False):self.execute_adaptive()
             else:self.execute_sequential()
             from app.download_collages import finish_ready

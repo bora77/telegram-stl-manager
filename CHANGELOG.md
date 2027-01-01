@@ -1,5 +1,19 @@
 # Version history
 
+## 0.2.31
+
+- Add a persistent All activities switch in the top-right navigation. Pause checks, transfers, uploads and processing safely for travel; enable again without automatically resuming paused jobs.
+
+- Fix Telegram downloads failing when the transfer cache and processing folder are on separate mounts. Verify the copied file and save its staging receipt before removing the cache payload.
+- Automatically remove redundant local packed archives after successful release delivery. Add Configuration → Local package cleanup for verified older leftovers, preserving site caches, recovery backups and unfinished downloads.
+- Repair unambiguous space/underscore differences in split ZIP/7z part names while preserving original Telegram download identities.
+- Handle ambiguous ZIP text listings through structured metadata, and distinguish decoder crashes from damaged archive headers.
+- Add Mark release broken to exclude current failed uploads from retries, with Allow retry to restore them later.
+- Show addendum file counts and source size separately from full-release totals.
+- Hide successful completed MMF check panels when idle, while retaining warnings and errors.
+
+Update using the Windows in-app updater or your Docker platform's update launcher. Finish active tasks before updating. Existing settings, sessions and download history are retained.
+
 ## 0.2.30
 
 - Show only the most recently downloaded release per artist in the last 30 days.

@@ -111,7 +111,8 @@ class PreviewImages:
 
     def search(self,job,lock,linked_only=False,export_file=None):
         client=None
-        cancelled=getattr(self,'cancelled',lambda:False)
+        from app.activity_control import cancellation
+        cancelled=cancellation(self.root,getattr(self,'cancelled',lambda:False))
         try:
             work=self.path(job['id']);client=self.client_factory(root=self.root)
             if getattr(client,'use_service',True) is False:raise ValueError('Update or rebuild the custom Telegram CLI to enable preview downloads.')
@@ -151,6 +152,8 @@ class PreviewImages:
     def decode(self,job,candidate,path):
         work=self.path(job['id'])
         def image(data,name):
+            from app.activity_control import require_enabled
+            require_enabled(self.root)
             if len(job['images'])>=64 or sum(i['size'] for i in job['images'])+len(data)>128*1024**2:raise ValueError('Preview image limit reached.')
             details=inspect_image_data(data,work)
             if details.get('reason'):raise ValueError(details['reason'])

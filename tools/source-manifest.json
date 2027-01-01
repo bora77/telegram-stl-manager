@@ -1,5 +1,11 @@
 {
   "files": [
+    "app/activity_control.py",
+    "web/activity-control.js",
+    "tests/test_activity_control.py",
+    "app/local_cleanup.py",
+    "web/local-cleanup.js",
+    "tests/test_local_cleanup.py",
     "app/artist_release.py",
     "tests/test_artist_release.py",
     "app/no_release.py",

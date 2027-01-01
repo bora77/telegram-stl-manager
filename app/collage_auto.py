@@ -278,6 +278,8 @@ def status(collages,job_id):
     return job
 
 def execute(collages,job,stopped=lambda:False,progress=lambda job:None):
+    from app.activity_control import cancellation
+    stopped=cancellation(collages.root,stopped)
     def save(check=True):
         if check and stopped():raise ValueError('Auto-fill stopped.')
         collages.store.atomic_write(collages.cache/('auto-'+job['id']+'.json'),job)

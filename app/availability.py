@@ -97,6 +97,8 @@ class Availability:
         return True
 
     def start(self,force=False):
+        from app.activity_control import enabled
+        if not enabled(self.store.root):return {**self.status(),'paused':True}
         with self.lock:
             status=self.status()
             if self.running or not status['subscribed'] or (not force and time.time()<status['next_check_at']):return status
@@ -112,6 +114,8 @@ class Availability:
             subs=self.store.read()['subscriptions']
             client=TelegramCLI(root=self.store.root,config=self.store.config())
             for index,sub in enumerate(subs):
+                from app.activity_control import enabled
+                if not enabled(self.store.root):raise InterruptedError('All activities are switched off.')
                 with self.lock:self.progress={'done':index,'total':len(subs),'creator':sub['creator']}
                 try:
                     files=client.list_files(sub['topic_url'],incremental=True)

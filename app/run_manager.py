@@ -208,17 +208,35 @@ class RunManager:
             fcntl.flock(operation,fcntl.LOCK_EX)
             run=self.status()
             if payload.get('run_id')!=run.get('id'):raise FileExistsError('The download run changed. Refresh the queue.')
-            if run['state'] not in ('failed','stopped','interrupted','needs_review'):
+            restoring=payload.get('restore') is True
+            if run['state'] not in (('failed','stopped','interrupted','needs_review','completed') if restoring else ('failed','stopped','interrupted','needs_review')):
                 raise FileExistsError('Wait for the current download run to finish.')
             with (self.root/'data/worker.lock').open('a') as worker:
                 try:fcntl.flock(worker,fcntl.LOCK_EX|fcntl.LOCK_NB)
                 except BlockingIOError:raise FileExistsError('The download worker is still finishing.')
             from app.download_plan import DownloadPlan
             DownloadPlan(self.store,run)
-            rows=self.corrupt_rows(run,payload.get('file_ids'))
+            if restoring:
+                ids=payload.get('file_ids')
+                if not isinstance(ids,list) or not ids or any(type(i) is not int or i<=0 for i in ids) or len(set(ids))!=len(ids):raise ValueError('Choose skipped uploads from this run.')
+                topics={s['topic_url'] for s in run['subscriptions']}
+                with self.store.history.connect() as db:
+                    rows=[dict(r) for r in db.execute('SELECT id,topic_url,source_chat_id,ignored_at,state FROM downloads WHERE batch_id=?',(run['id'],)) if r['id'] in ids]
+                    if len(rows)!=len(ids) or any(not r['ignored_at'] or r['state']=='downloaded' or r['topic_url'] not in topics or r['source_chat_id']!=str(self.store.history.source.chat_id) for r in rows):raise ValueError('Only skipped uploads from this run can be restored.')
+                    for row in rows:db.execute('UPDATE downloads SET ignored_at=NULL,ignore_reason=NULL WHERE id=?',(row['id'],))
+                run['state']='needs_review';current_run_warnings(run,self.store.history);update_run_outcome(run,self.store.history)
+                self.store.atomic_write(self.path,run);return run
+            broken=payload.get('mark_broken') is True
+            if broken:
+                topic=payload.get('topic_url');month=payload.get('release_month')
+                if not isinstance(month,str) or not re.fullmatch(r'20\d{2}-(0[1-9]|1[0-2])',month):raise ValueError('Choose a release month from this run.')
+                with self.store.history.connect() as db:
+                    ids=[r['id'] for r in db.execute("SELECT id FROM downloads WHERE batch_id=? AND topic_url=? AND release_month=? AND state!='downloaded' AND ignored_at IS NULL",(run['id'],topic,month))]
+                rows=self.corrupt_rows(run,ids,require_corrupt=False)
+            else:rows=self.corrupt_rows(run,payload.get('file_ids'))
             with self.store.history.connect() as db:
                 for row in rows:
-                    db.execute("UPDATE downloads SET ignored_at=CURRENT_TIMESTAMP,ignore_reason='Corrupt source ignored by user' WHERE id=?",(row['id'],))
+                    db.execute("UPDATE downloads SET ignored_at=CURRENT_TIMESTAMP,ignore_reason=? WHERE id=?",('Broken release marked by user' if broken else 'Corrupt source ignored by user',row['id']))
             current_run_warnings(run,self.store.history)
             outcome=self.store.history.batch_outcome(run['id'])
             if not outcome['unfinished_files']:run['state']='needs_review' if run.get('warnings') else 'completed'

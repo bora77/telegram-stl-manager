@@ -154,6 +154,14 @@ async function refresh(){if(inFlight)return;inFlight=true;try{const d=await api(
 refresh();setInterval(refresh,3000);
 })();
 </script>
+<section class="panel" data-setup-normal id="local-cleanup">
+<h2>Local package cleanup</h2>
+<p>Check completed release packages for local copies that are already saved at your destination. Only verified duplicate package archives are removed. Site caches, unfinished downloads and recovery backups are kept.</p>
+<div class="actions"><button type="button" id="cleanup-preview">Check reclaimable space</button><button type="button" id="cleanup-apply" disabled>Remove verified copies</button></div>
+<p id="cleanup-status" role="status">No cleanup check performed.</p><progress id="cleanup-progress" hidden style="width:100%" aria-label="Package cleanup progress"></progress>
+<ul id="cleanup-results"></ul>
+</section>
+<script>__LOCAL_CLEANUP__</script>
 </main>
 <script>
 let revision=0;

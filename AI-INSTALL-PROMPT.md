@@ -313,6 +313,16 @@ Download history uses SQLite WAL mode. Keep app data on local storage. Back up t
 
 ## 5. Hand over
 
+Explain the persistent **All activities** switch at the top right: Off blocks new jobs and scheduled checks, and stops running work safely. Wait for OFF (not STOPPING) before disconnecting storage. On does not automatically resume paused jobs; use queue Resume controls. Keep the saved per-platform auto-download settings. The switch is application task control, not a system-wide firewall.
+
+Telegram cache and processing staging can occupy separate mounts. The downloader handles `EXDEV` with a verified copy and durable staging receipt before removing the cache payload. For an older failed run, use updated code and Resume; do not weaken ownership/permission checks or duplicate credentials as a workaround.
+
+Explain **Configuration → Local package cleanup** for old completed-package leftovers: Check reclaimable space, review the verified results, then Remove verified copies. The manager checks final destination archives and deletes only matching local packed copies. Never treat site caches, recovery backups or unfinished downloads as eligible. Future successful MMF/Gumroad packaging clears its own verified local packed copies automatically.
+
+Explain **Mark release broken** when handling unrecoverable Telegram releases: after the run stops, it excludes the current unfinished upload identities for that artist/month from retries and future scans, retaining local files. It does not claim successful downloads or exclude newly uploaded replacements. Never mark a decoder crash as proof that the source archive is corrupt.
+
+The saved run's **Skipped uploads → Allow retry** action restores an excluded upload without immediately starting downloads.
+
 Telegram transfers stage files independently of extraction and delivery, including files from the same month. The waiting-file buffer uses disk space, not RAM: 10% of available local space, bounded to 8–100 GiB, with transfer/split-archive reservations and free-space checks still enforced.
 
 Give me the installed version, browser URL, startup/stop method, download

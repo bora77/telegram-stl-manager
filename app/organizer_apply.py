@@ -511,7 +511,9 @@ class ApplyWorker:
             from app.processing import Processing
             self.processing_host=Processing(store.root).worker(config['processing_device'])['name']
 
-    def stopped(self):return (self.store.root / 'data/organizer-stop').exists()
+    def stopped(self):
+        from app.activity_control import enabled
+        return (self.store.root / 'data/organizer-stop').exists() or not enabled(self.store.root)
 
     def check(self):
         if self.stopped():raise InterruptedError('Organization stopped. Resume to finish the saved plan.')

@@ -512,8 +512,13 @@ class CollageStore:
 
     @remote_checks
     def run_export(self, export_id):
+        from app.activity_control import cancellation
+        cancelled=cancellation(self.root)
+        def check_activity():
+            if cancelled():raise CollageError('Collage paused by the master activity switch. Saved work is retained.')
         output = self.cache/(token(export_id)+'-output.jpg')
         try:
+            check_activity()
             job = self.export_status(export_id)
             if job['state'] not in ACTIVE:raise CollageError('This export is not waiting to run.')
             recipe = json.loads(self.preview_data(job['preview_id'])['recipe'])
@@ -528,7 +533,7 @@ class CollageStore:
                     with IMAGE_SLOTS:
                         report=remote_render(self,records,recipe['settings'],temporary,snapshot=recipe['images'],progress=remote_progress)
                         if report is None:render(self._sources(records, recipe['images']), recipe['settings'], temporary)
-                    os.replace(temporary, output)
+                    check_activity();os.replace(temporary, output)
                 finally:temporary.unlink(missing_ok=True)
                 self.update_export(export_id, sha256=digest(output), bytes=output.stat().st_size)
             else:
@@ -536,10 +541,12 @@ class CollageStore:
             meter=TransferMeter();last=0
             def progress(done,total):
                 nonlocal last
+                check_activity()
                 if time.monotonic()-last<.3 and done!=total:return
                 last=time.monotonic();speed=meter.sample(done)['download_speed_bps']
                 self.update_export(export_id,state='saving',message='Saving collage to the release folder.',phase='saving',done=done,total=total,speed=speed)
             def phase(value):
+                check_activity()
                 self.update_export(export_id,state='saving',message='Verifying saved collage.' if value=='verifying' else 'Saving collage to the release folder.',phase=value,total=output.stat().st_size)
             target,size,checksum=self.deliver_export(output,release,job,progress,phase)
             self.update_export(export_id,state='completed',message='Collage saved in '+release['folder']+'/'+release['month']+'/',phase='completed',done=size,total=size,sha256=checksum,bytes=size,finished=time.time())

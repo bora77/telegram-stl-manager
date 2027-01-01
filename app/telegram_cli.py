@@ -277,6 +277,8 @@ class TelegramCLI:
                 self.child.wait(timeout=5)
 
     def _run(self, args, directory, stopped, tick=lambda: None, timeout=300, waiting=lambda: None):
+        from app.activity_control import cancellation,require_enabled
+        require_enabled(self.root);stopped=cancellation(self.root,stopped)
         if args and args[0] in ('upload','up') and '--photo' not in args:
             paths=[Path(args[i+1]) for i,a in enumerate(args[:-1]) if a in ('--path','-p')]
             if not paths:raise CLIError('Choose an explicit release archive to upload.')

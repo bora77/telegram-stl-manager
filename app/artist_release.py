@@ -90,6 +90,8 @@ class ArtistRelease:
                 preview.search(job,os.fdopen(os.dup(lock.fileno()),'a'),linked_only=True,export_file=export)
                 if job['state']=='failed':raise ValueError(job['message'])
                 for item in job['images']:
+                    from app.activity_control import require_enabled
+                    require_enabled(self.root)
                     picture=work/(item['id']+item['extension'])
                     with Image.open(picture) as original:
                         original.thumbnail((480,360));thumb=ImageOps.exif_transpose(original).convert('RGB')

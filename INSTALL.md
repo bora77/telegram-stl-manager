@@ -834,6 +834,16 @@ wanted, simply run `python3 -m app.catalog_server` in an open Ubuntu terminal in
 
 ## 10. Backup, migration and troubleshooting
 
+Before travel or disconnecting storage, switch **All activities** (top-right navigation) Off and wait until STOPPING changes to OFF. Checks, transfers, uploads and processing stop through their normal recovery paths. The switch is persistent; turning it On enables new activity but does not resume paused jobs. Use each queue's Resume control when ready. Cached information remains viewable; operations needing destination files require activities On. Finish any application update before changing the switch.
+
+An `Invalid cross-device link` during Telegram cache-to-staging handoff means the two runtime directories are on separate mounts (including isolated or ID-mapped views). The downloader now copies and verifies the file in that case, saves its staging receipt, then removes the original cache payload. Resume the failed queue with the updated code; do not broaden account permissions or move authentication files to address this error.
+
+Completed MMF/Gumroad packaging now clears its verified local packed archive copies. For older leftovers, use **Configuration → Local package cleanup → Check reclaimable space**, review the results, then **Remove verified copies**. Run this while other tasks are idle. Verification runs in the background with progress; unavailable or changed destination copies are kept locally. Site caches, recovery backups, unfinished downloads and final release files are preserved.
+
+For a release that cannot be recovered, stop or finish the Telegram run and use **Mark release broken** on its warning card. The app retains local files and permanently excludes the current unfinished upload identities from retries and future downloads. Newly uploaded replacements remain eligible; completed files are unaffected.
+
+Use **Allow retry** under **Skipped uploads** in the saved run to restore an excluded upload without starting a download immediately.
+
 Download history uses SQLite WAL mode for concurrent readers and writers. Keep application data on local storage. Use SQLite's backup API (as below), or stop the app before copying the complete data directory. Never copy only a live `.sqlite3` file or delete its `-wal`/`-shm` sidecars.
 
 ### What lives where

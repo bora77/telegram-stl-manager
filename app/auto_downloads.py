@@ -28,6 +28,8 @@ class AutoDownloads:
             return state
 
     def tick(self):
+        from app.activity_control import enabled
+        if not enabled(self.store.root):return self.read()
         with self.lock_path.open('a') as lock:
             fcntl.flock(lock,fcntl.LOCK_EX)
             state=self.read()

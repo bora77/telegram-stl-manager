@@ -68,8 +68,11 @@ main.app-main{max-width:1440px;height:100vh;height:100dvh;margin:0 auto;padding:
     <a id="collages-tab" href="/collages" __CURRENT_COLLAGES__>Collages</a>
     <a id="config-tab" class="configuration-icon" href="/config" aria-label="Configuration" title="Configuration" __CURRENT_CONFIG__><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><polygon points="19.39,8.94 21.76,9.82 21.76,14.18 19.39,15.06 19.39,15.06 20.44,17.36 17.36,20.44 15.06,19.39 15.06,19.39 14.18,21.76 9.82,21.76 8.94,19.39 8.94,19.39 6.64,20.44 3.56,17.36 4.61,15.06 4.61,15.06 2.24,14.18 2.24,9.82 4.61,8.94 4.61,8.94 3.56,6.64 6.64,3.56 8.94,4.61 8.94,4.61 9.82,2.24 14.18,2.24 15.06,4.61 15.06,4.61 17.36,3.56 20.44,6.64 19.39,8.94"/><circle cx="12" cy="12" r="3.5"/></svg></a>
   </nav>
+  <button type="button" id="master-activity" class="master-activity" aria-pressed="true" disabled><span aria-hidden="true">⏻</span><span>All activities<strong id="master-activity-state">ON</strong></span></button>
   <span id="task-completion-announcement" class="task-announcement" role="status" aria-live="polite"></span>
 </header>
 <script>__TASK_NOTIFICATIONS__</script>
+<style>.master-activity{margin-left:auto;display:flex;align-items:center;gap:12px;padding:10px 18px;min-height:60px;border:2px solid #7651a6;border-radius:12px;background:#7651a6;color:#fff;cursor:pointer;font:600 14px system-ui;flex:none}.master-activity>span:first-child{font-size:30px}.master-activity strong{display:block;font-size:17px;letter-spacing:1px}.master-activity.activities-off{background:#fff0df;border-color:#b76020;color:#843c0a}.master-activity:disabled{opacity:.6;cursor:wait}.master-activity:focus-visible{outline:3px solid #aa8fce;outline-offset:3px}@media(max-width:650px){.master-activity{order:1;padding:8px 10px;gap:6px;min-height:52px;font-size:11px}.master-activity strong{font-size:13px}.master-activity>span:first-child{font-size:23px}.app-navigation{order:2}.app-brand{flex:1;min-width:0}}</style>
+<script>__ACTIVITY_CONTROL__</script>
 
 <div class="app-scroll" tabindex="0" role="region" aria-label="Page content">

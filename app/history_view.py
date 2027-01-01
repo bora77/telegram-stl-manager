@@ -46,6 +46,10 @@ class HistoryView:
         self.pool=ThreadPoolExecutor(max_workers=2,thread_name_prefix='history-gallery') if background else None
 
     def cached_gallery(self,group,base,refresh=False):
+        from app.activity_control import enabled
+        if not enabled(self.store.root):
+            with self.lock:entry=self.galleries.get((str(base),group.get('directory'),group['release']),{})
+            return list(entry.get('images',[])),'Activities paused',False
         if not self.background:
             try:mount_identity(base);images,message=self.gallery(group,base)
             except (OSError,ValueError,DeliveryError):return [],'Storage unavailable',False
@@ -63,6 +67,7 @@ class HistoryView:
                 def read():
                     images=[];message='Collages unavailable'
                     try:
+                        if not enabled(self.store.root):raise ValueError('Activities paused')
                         mount_identity(base);images,message=self.gallery(snapshot,base)
                         if images:
                             first=dict(images[0])
@@ -216,6 +221,8 @@ class HistoryView:
         return {'groups':visible,'page':page,'total':len(groups),'pages':max(1,(len(groups)+19)//20),'artists':len({g['artist_key'] for g in recent}),'releases':len(recent),'storage_available':available,'gallery_pending':pending,'backfill':backfill,'window_days':30}
 
     def image(self,key):
+        from app.activity_control import require_enabled
+        require_enabled(self.store.root)
         with self.lock:record=self.images.get(key)
         if not record:raise ValueError('Refresh history to load this image.')
         base,path=record

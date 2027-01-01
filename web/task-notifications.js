@@ -139,7 +139,11 @@
 
 
 /* One status-line formatter for every queue. */
+const availabilityStates=new Map();
+window.addEventListener('activity-control-changed',()=>{for(const [label,state] of availabilityStates)window.renderDownloadAvailability(label,state)});
 window.renderDownloadAvailability=(label,state)=>{
+ availabilityStates.set(label,state);
+ if(window.activitiesEnabled===false){label.textContent='All activities paused · Turn on the master switch to enable checks and downloads.';return;}
  const errors=state.errors||[],next=state.next_check_at?new Date(state.next_check_at*1000).toLocaleString(undefined,{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'}):'due now';
  const result=state.files?`${state.files} files detected · ${state.releases} releases · ${state.creators} artists`:(errors.length?'Availability check incomplete':state.checked_at?'Check complete — no new files found':'No downloads detected yet');
  const schedule=`Next check: ${next} · Every ${state.interval_seconds/3600} hours while this tool is open.`;
@@ -162,7 +166,7 @@ window.renderDownloadAvailability=(label,state)=>{
    let response=await fetch('/api/availability',{cache:'no-store'});
    if(response.status===403){const blocked=await response.json();if(blocked.setup_required){if(label)label.hidden=true;return}}
    if(!response.ok)throw Error();let state=await response.json();
-   if(state.subscribed&&!state.checking&&Date.now()/1000>=state.next_check_at){
+   if(window.activitiesEnabled!==false&&state.subscribed&&!state.checking&&Date.now()/1000>=state.next_check_at){
     response=await fetch('/api/availability/check',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
     if(!response.ok)throw Error();state=await response.json();
    }
@@ -187,7 +191,7 @@ window.renderDownloadAvailability=(label,state)=>{
  refresh();setInterval(refresh,60000);
 })();
 /* MMF availability is requested only while a manager page is open. */
-(()=>{let busy=false;async function check(){if(busy||!window.mmfBetaEnabled)return;busy=true;try{const response=await fetch('/api/mmf/status',{cache:'no-store'});if(!response.ok)return;const state=await response.json();const link=document.getElementById('mmf-tab');if(link)link.title=state.counts.available+' MMF files available';if(state.connected&&!state.active&&state.settings.subscriptions.length&&Date.now()/1000>=state.next_check_at)await fetch('/api/mmf/check',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({due:true})})}catch{}finally{busy=false}}window.addEventListener('mmf-beta-changed',check);window.addEventListener('availability-config-saved',check);check();setInterval(check,60000)})();
+(()=>{let busy=false;async function check(){if(busy||window.activitiesEnabled===false||!window.mmfBetaEnabled)return;busy=true;try{const response=await fetch('/api/mmf/status',{cache:'no-store'});if(!response.ok)return;const state=await response.json();const link=document.getElementById('mmf-tab');if(link)link.title=state.counts.available+' MMF files available';if(state.connected&&!state.active&&state.settings.subscriptions.length&&Date.now()/1000>=state.next_check_at)await fetch('/api/mmf/check',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({due:true})})}catch{}finally{busy=false}}window.addEventListener('mmf-beta-changed',check);window.addEventListener('availability-config-saved',check);check();setInterval(check,60000)})();
 
 /* Gumroad beta is opt-in. Hidden by default, including automatic checks. */
 (()=>{
@@ -199,15 +203,16 @@ window.renderDownloadAvailability=(label,state)=>{
  refresh();setInterval(refresh,60000);
 })();
 /* Gumroad availability is requested only while a manager page is open. */
-(()=>{let busy=false;async function check(){if(busy||!window.gumroadBetaEnabled)return;busy=true;try{const response=await fetch('/api/gumroad/status',{cache:'no-store'});if(!response.ok)return;const state=await response.json();const link=document.getElementById('gumroad-tab');if(link)link.title=state.counts.available+' Gumroad files available';if(state.connected&&!state.active&&state.settings.subscriptions.length&&Date.now()/1000>=state.next_check_at)await fetch('/api/gumroad/check',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({due:true})})}catch{}finally{busy=false}}window.addEventListener('gumroad-beta-changed',check);window.addEventListener('availability-config-saved',check);check();setInterval(check,60000)})();
+(()=>{let busy=false;async function check(){if(busy||window.activitiesEnabled===false||!window.gumroadBetaEnabled)return;busy=true;try{const response=await fetch('/api/gumroad/status',{cache:'no-store'});if(!response.ok)return;const state=await response.json();const link=document.getElementById('gumroad-tab');if(link)link.title=state.counts.available+' Gumroad files available';if(state.connected&&!state.active&&state.settings.subscriptions.length&&Date.now()/1000>=state.next_check_at)await fetch('/api/gumroad/check',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({due:true})})}catch{}finally{busy=false}}window.addEventListener('gumroad-beta-changed',check);window.addEventListener('availability-config-saved',check);check();setInterval(check,60000)})();
 
 /* Independent, persisted opt-ins; only open app pages drive automatic starts. */
 (()=>{
  let busy=false,changing=false,state=null,errors={};
  const controls=()=>document.querySelectorAll('[data-auto-download]');
- function render(value){state=value;for(const button of controls()){const provider=button.dataset.autoDownload,entry=state[provider];if(!entry){button.hidden=true;continue}button.disabled=changing;button.setAttribute('aria-pressed',String(entry.enabled));button.setAttribute('aria-label','Auto-download: '+(entry.enabled?'On':'Off'));button.querySelector('.auto-download-state').textContent=entry.enabled?'On':'Off';button.title='Automatically download detected files while an app page is open. This setting is saved. Turning it off does not stop an active download.';const label=document.querySelector('[data-auto-download-status="'+provider+'"]');if(label){label.classList.toggle('is-error',!!errors[provider]);label.textContent=errors[provider]||entry.retry_message||(entry.enabled?(entry.message||'Starts detected downloads after availability checks.'):'');}}}
+ function render(value){state=value;for(const button of controls()){const provider=button.dataset.autoDownload,entry=state[provider];if(!entry){button.hidden=true;continue}button.disabled=changing;button.setAttribute('aria-pressed',String(entry.enabled));button.setAttribute('aria-label','Auto-download: '+(entry.enabled?'On':'Off'));button.querySelector('.auto-download-state').textContent=entry.enabled?'On':'Off';button.title='Automatically download detected files while an app page is open. This setting is saved. Turning it off does not stop an active download.';const label=document.querySelector('[data-auto-download-status="'+provider+'"]');if(label){label.classList.toggle('is-error',!!errors[provider]);label.textContent=window.activitiesEnabled===false?'Paused by master switch':errors[provider]||entry.retry_message||(entry.enabled?(entry.message||'Starts detected downloads after availability checks.'):'');}}}
+ window.addEventListener('activity-control-changed',()=>{if(state)render(state);poll()});
  async function request(path,payload){const response=await fetch('/api/auto-download'+path,{cache:'no-store',...(payload!==undefined?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)}:{})});const value=await response.json();if(!response.ok)throw Error(value.error||'Could not update Auto-download');return value}
- async function poll(){if(busy||changing)return;busy=true;try{const saved=await request('');if(changing)return;render(saved);render(await request('/tick',{}));window.dispatchEvent(new Event('auto-download-status-updated'));}catch{}finally{busy=false}}
+ async function poll(){if(busy||changing)return;busy=true;try{const saved=await request('');if(changing)return;render(saved);if(window.activitiesEnabled!==false)render(await request('/tick',{}));window.dispatchEvent(new Event('auto-download-status-updated'));}catch{}finally{busy=false}}
  function start(){for(const button of controls())button.onclick=async()=>{if(!state||changing)return;changing=true;button.disabled=true;const provider=button.dataset.autoDownload;try{errors[provider]='';render(await request('',{provider,enabled:!state[provider].enabled}));}catch(e){const label=document.querySelector('[data-auto-download-status="'+provider+'"]');errors[provider]=e.message;if(label)label.textContent=e.message;}finally{changing=false;if(state)render(state);poll();}};poll();setInterval(poll,5000);}
  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start);else start();
 })();

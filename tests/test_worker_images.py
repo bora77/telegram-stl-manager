@@ -20,6 +20,70 @@ from app.subscription_store import SubscriptionStore
 
 
 class WorkerImageTests(unittest.TestCase):
+    def test_cross_mount_staging_keeps_source_until_receipt_is_saved(self):
+        import errno
+        from unittest.mock import Mock
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp);worker,store,sub,state,base=self.setup_worker(root)
+            source=state/'payload.part';source.write_bytes(b'complete download')
+            item={'filename':'Example.zip','source_message_id':1,'message_url':sub['topic_url']+'/1','bytes_total':source.stat().st_size}
+            worker.telegram=Mock();worker.telegram.download.return_value=source
+            original=worker.store.atomic_write;observed=[]
+            def save(path,data):
+                if path.name=='receipt.json':observed.append(source.exists())
+                return original(path,data)
+            with patch.object(download_worker.os,'rename',side_effect=OSError(errno.EXDEV,'Cross-device link')),patch.object(worker.store,'atomic_write',side_effect=save),patch.object(worker,'finish_release') as finish:
+                worker.transfer(sub,item,'2026-09')
+            record=finish.call_args.args[0][0]
+            self.assertEqual(observed,[True]);self.assertFalse(source.exists())
+            self.assertEqual(record['staged'].read_bytes(),b'complete download');self.assertTrue(record['receipt'].exists())
+            worker.telegram.cleanup_transfer.assert_called_once()
+
+    def test_cross_mount_staging_failure_retains_download(self):
+        import errno
+        from unittest.mock import Mock
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp);worker,store,sub,state,base=self.setup_worker(root)
+            source=state/'payload.part';source.write_bytes(b'complete download')
+            item={'filename':'Example.zip','source_message_id':1,'message_url':sub['topic_url']+'/1','bytes_total':source.stat().st_size}
+            worker.telegram=Mock();worker.telegram.download.return_value=source
+            with patch.object(download_worker.os,'rename',side_effect=OSError(errno.EXDEV,'Cross-device link')),patch.object(download_worker,'deliver',side_effect=OSError('Copy failed')):
+                with self.assertRaises(OSError):worker.transfer(sub,item,'2026-09')
+            self.assertEqual(source.read_bytes(),b'complete download');worker.telegram.cleanup_transfer.assert_not_called()
+
+    def test_split_separator_repair_preserves_identities_and_delivers_readable_set(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp);worker,store,sub,state,base=self.setup_worker(root)
+            model=root/'model.stl';model.write_bytes(os.urandom(11000))
+            subprocess.run(['7z','a','-tzip','-mx0','-v4k',str(root/'Release fixed.zip'),str(model)],stdout=subprocess.DEVNULL,check=True)
+            parts=sorted(root.glob('Release fixed.zip.*'));items=[];content={}
+            for mid,part in enumerate(parts,1):
+                name=part.name if mid==1 else part.name.replace('Release fixed','Release_fixed')
+                content[mid]=part.read_bytes();items.append({'filename':name,'source_message_id':mid,'message_url':sub['topic_url']+'/'+str(mid),'bytes_total':len(content[mid])})
+            worker.planned=[(sub,i,'2026-09') for i in items];worker.prepare_part_aliases()
+            class CLI:
+                def download(self,item,*args):
+                    path=state/str(item['source_message_id']);path.write_bytes(content[item['source_message_id']]);return path
+            worker.telegram=CLI()
+            for item in items:worker.transfer(sub,item,'2026-09')
+            worker.finish_pending(sub,'2026-09')
+            self.assertTrue(all(store.history.was_downloaded(i['source_message_id']) for i in items))
+            target=base/'Example/Example 2026-09'/'Release fixed.zip.001'
+            result=subprocess.run(['7z','t','-bd',str(target)],capture_output=True)
+            self.assertEqual(result.returncode,0,result.stderr.decode())
+
+    def test_split_separator_aliases_require_one_complete_unambiguous_set(self):
+        with tempfile.TemporaryDirectory() as temp:
+            worker,store,sub,state,base=self.setup_worker(Path(temp))
+            def setup(names):
+                worker.planned=[(sub,{'filename':name},'2026-09') for name in names];worker.prepare_part_aliases()
+            setup(['Release fixed.zip.001','Release_fixed.zip.002'])
+            self.assertEqual(worker.processing_name('Release_fixed.zip.002',sub,'2026-09'),'Release fixed.zip.002')
+            self.assertEqual(worker.archive_key('Release fixed.zip.001',sub,'2026-09')[0],worker.archive_key('Release_fixed.zip.002',sub,'2026-09')[0])
+            setup(['Release fixed.zip.001','Release_fixed.zip.001','Release_fixed.zip.002'])
+            self.assertEqual(worker.part_aliases,{})
+            setup(['Release fixed.zip.001','Release_fixed.zip.003'])
+            self.assertEqual(worker.part_aliases,{})
     def test_complete_archive_processes_before_other_archives_in_same_month(self):
         with tempfile.TemporaryDirectory() as temp:
             worker,store,sub,state,base=self.setup_worker(Path(temp))

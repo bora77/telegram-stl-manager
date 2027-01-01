@@ -296,7 +296,8 @@ class MMFManager:
         folders_cache=self.get('view_folders',{})
         folders=folders_cache.get('folders',[]) if folders_cache.get('base')==base else sorted({i['folder'] for i in history if i.get('folder')}|{s['folder'] for s in settings.get('subscriptions',[]) if s.get('folder')})
         from app.disk_space import local_status, destination_status
-        storage={**local_status(self.directory),'destination':destination_status(base)}
+        from app.activity_control import enabled
+        storage={**local_status(self.directory),'destination':destination_status(base,allow_check=enabled(self.root))}
         check_window={'from_month':recent_check_month(),'months':6,'older_checked_at':self.get('older_checked_at',0)} if self.provider=='mmf' else None
         return {'check_window':check_window,'storage':storage,'file_status_tokens':tokens,'existing_releases':existing_releases,'managed_releases':managed,'release_bot_settings':self.get('release_bot_settings',{}),'availability_claimed':bool(checked and self.get('download_checked_at',0)==checked),'collages':collages,'release_lifecycle':lifecycle,'preparations':prepared,'resumable':resumable,'connected':self.session.exists() and not self.get('auth_required',False),'settings':settings,'creators':self.get('creators',[]),'active':active,'job':job,'counts':counts,'checked_at':checked,'next_check_at':next_check_at(max(checked,attempt),interval),'interval_hours':interval/3600,'items':[{**i,'completed':i['key'] in known} for i in items],'folders':folders}
     def login(self,payload):
@@ -388,7 +389,9 @@ class MMFManager:
         finally:lock.close()
         return {'started':True}
     def stop(self):self.put('stop',True);return {'stopping':True}
-    def stopped(self):return self.get('stop',False)
+    def stopped(self):
+        from app.activity_control import enabled
+        return self.get('stop',False) or not enabled(self.root)
     def verification_progress(self,phase,message,done,total):
         self.progress(phase='verifying_inputs',message=message,bytes=done or 0,expected=total or 0,progress_unit='bytes',speed_mbps=0)
     def progress(self,**values):

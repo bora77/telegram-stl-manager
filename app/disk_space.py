@@ -44,12 +44,12 @@ def check_capacity(staging, destination, local_needed, destination_needed, reser
 
 _cache={}
 _lock=threading.Lock()
-def destination_status(path):
+def destination_status(path,allow_check=True):
     """Never block a queue refresh on a sleeping/disconnected NAS."""
     key=str(path)
     with _lock:
         entry=_cache.setdefault(key,{'checked':0,'busy':False,'value':{'checking':True}})
-        if not entry['busy'] and time.monotonic()-entry['checked']>30:
+        if allow_check and not entry['busy'] and time.monotonic()-entry['checked']>30:
             entry['busy']=True
             def read():
                 try:

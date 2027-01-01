@@ -20,6 +20,9 @@ def context(store,*,inputs=None,config=None,base=None,status=None,location=None)
 def enabled(ctx):return ctx and ctx['config'].get('processing_device','local')!='local'
 
 def run(ctx,action,inputs,work,options,progress,stopped,*,events=None,hashes=None):
+    if ctx is None:return None
+    from app.activity_control import cancellation,require_enabled
+    require_enabled(ctx['root']);stopped=cancellation(ctx['root'],stopped)
     if not enabled(ctx):return None
     inputs=[Path(p) for p in inputs];work=Path(work).resolve();work.mkdir(parents=True,exist_ok=True)
     if hashes is None:
